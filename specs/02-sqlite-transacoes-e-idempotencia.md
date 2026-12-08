@@ -183,6 +183,7 @@ CREATE TABLE finance_entries (
   id TEXT PRIMARY KEY,
   tipo TEXT NOT NULL CHECK (tipo IN ('PAGAR','RECEBER')),
   descricao TEXT NOT NULL,
+  categoria TEXT,                           -- ex.: Aluguel, Energia, Insumos, Fiado
   contraparte TEXT,
   valor_centavos INTEGER NOT NULL CHECK (valor_centavos > 0),
   vencimento TEXT NOT NULL,
