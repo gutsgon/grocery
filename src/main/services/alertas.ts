@@ -1,5 +1,5 @@
 /**
- * Serviço de Alertas e Fila WhatsApp (Spec 04).
+ * Serviço de Alertas e Fila WhatsApp (Spec 04 — base criada na Spec 02).
  *
  * Regras:
  * - Alerta de validade: padrão D-7 (settings.alerta_validade_dias_padrao),
@@ -14,24 +14,26 @@ import Database from 'better-sqlite3';
 import { getDb, withTransaction } from '../db/db';
 import type { WhatsAppOutboxItem, AlertaResumo } from '../../types';
 import { Result, ok, fail } from '../../lib/result';
+import { diasAte, hojeLocalISO } from '../../lib/data-local';
 
 const now = () => new Date().toISOString();
-const hojeISO = () => new Date().toISOString().split('T')[0]; // YYYY-MM-DD local
 
-function mapOutbox(row: any): WhatsAppOutboxItem {
+type DbRow = Record<string, unknown>;
+
+function mapOutbox(row: DbRow): WhatsAppOutboxItem {
   return {
-    id: row.id,
-    tipo: row.tipo,
-    dedupeKey: row.dedupe_key,
-    telefone: row.telefone,
-    mensagem: row.mensagem,
-    status: row.status,
-    tentativas: row.tentativas,
-    proximaTentativaEm: row.proxima_tentativa_em || undefined,
-    ultimoErro: row.ultimo_erro || undefined,
-    criadoEm: row.criado_em,
-    atualizadoEm: row.atualizado_em,
-    enviadoEm: row.enviado_em || undefined,
+    id: Number(row.id),
+    tipo: row.tipo as WhatsAppOutboxItem['tipo'],
+    dedupeKey: String(row.dedupe_key),
+    telefone: String(row.telefone),
+    mensagem: String(row.mensagem),
+    status: row.status as WhatsAppOutboxItem['status'],
+    tentativas: Number(row.tentativas),
+    proximaTentativaEm: row.proxima_tentativa_em ? String(row.proxima_tentativa_em) : undefined,
+    ultimoErro: row.ultimo_erro ? String(row.ultimo_erro) : undefined,
+    criadoEm: String(row.criado_em),
+    atualizadoEm: String(row.atualizado_em),
+    enviadoEm: row.enviado_em ? String(row.enviado_em) : undefined,
   };
 }
 
@@ -43,12 +45,17 @@ export interface GerarAlertasResult {
   enfileirados: number;
 }
 
+/**
+ * Gera os alertas do dia. Sempre local e transacional.
+ * `whatsapp_ativo = 0` não impede a criação dos alertas internos (o badge da
+ * UI), apenas não enfileira mensagem no WhatsApp.
+ */
 export function gerarAlertas(
   whatsappNumero?: string,
   whatsappAtivo = false
 ): GerarAlertasResult {
   const db = getDb();
-  const hoje = hojeISO();
+  const hoje = hojeLocalISO();
   const ts = now();
 
   let estoqueBaixo = 0;
@@ -56,17 +63,14 @@ export function gerarAlertas(
   let enfileirados = 0;
 
   withTransaction(db, (d) => {
-    // --- Alerta de estoque baixo ---
     const settings = d
       .prepare(
         'SELECT estoque_baixo_padrao, alerta_validade_dias_padrao FROM settings WHERE id = 1'
       )
-      .get() as {
-      estoque_baixo_padrao: number;
-      alerta_validade_dias_padrao: number;
-    };
+      .get() as { estoque_baixo_padrao: number; alerta_validade_dias_padrao: number };
     const estoqueBaixoPadrao = Number(settings.estoque_baixo_padrao);
 
+    // --- Alerta de estoque baixo ---
     const produtosBaixo = d
       .prepare(
         `SELECT id, nome, estoque_atual, estoque_minimo
@@ -88,20 +92,21 @@ export function gerarAlertas(
         .prepare('SELECT id FROM whatsapp_outbox WHERE dedupe_key = ?')
         .get(dedupeKey);
       if (!jaExiste && whatsappAtivo && whatsappNumero) {
-        const mensagem = `Estoque baixo: ${p.nome} — ${p.estoque_atual} un (mín. ${p.estoque_minimo ?? settings.estoque_baixo_padrao}).`;
+        const minimo = p.estoque_minimo ?? estoqueBaixoPadrao;
+        const mensagem = `Estoque baixo: ${p.nome} — ${p.estoque_atual} un (mín. ${minimo}).`;
         d.prepare(
-          `INSERT INTO whatsapp_outbox (id, tipo, dedupe_key, telefone, mensagem, status, tentativas, criado_em, atualizado_em)
-           VALUES (?, 'ESTOQUE_BAIXO', ?, ?, ?, 'PENDENTE', 0, ?, ?)`
-        ).run(`wba-${Date.now()}`, dedupeKey, whatsappNumero, mensagem, ts, ts);
+          `INSERT INTO whatsapp_outbox (tipo, dedupe_key, telefone, mensagem, status, tentativas, criado_em, atualizado_em)
+           VALUES ('ESTOQUE_BAIXO', ?, ?, ?, 'PENDENTE', 0, ?, ?)`
+        ).run(dedupeKey, whatsappNumero, mensagem, ts, ts);
         enfileirados++;
       }
     }
 
     // --- Alerta de validade (D-N) ---
-    const produtos = d
+    const lotes = d
       .prepare(
-        `SELECT p.id, p.nome, p.alerta_validade_dias, b.id AS batch_id, b.codigo_lote,
-          b.quantidade_atual, b.validade
+        `SELECT p.id AS produto_id, p.nome AS produto_nome, p.alerta_validade_dias,
+          b.id AS batch_id, b.codigo_lote, b.quantidade_atual, b.validade
          FROM product_batches b
          JOIN products p ON p.id = b.product_id
          WHERE p.ativo = 1
@@ -109,8 +114,8 @@ export function gerarAlertas(
            AND b.validade IS NOT NULL`
       )
       .all() as Array<{
-      id: string;
-      nome: string;
+      produto_id: string;
+      produto_nome: string;
       alerta_validade_dias?: number;
       batch_id: string;
       codigo_lote: string;
@@ -118,33 +123,26 @@ export function gerarAlertas(
       validade: string;
     }>;
 
-    for (const p of produtos) {
-      const janela = p.alerta_validade_dias ?? Number(settings.alerta_validade_dias_padrao);
-      if (janela === 0) continue; // produto desabilitou alerta
+    for (const l of lotes) {
+      const janela = l.alerta_validade_dias ?? Number(settings.alerta_validade_dias_padrao);
+      if (janela === 0) continue; // produto desabilitou o alerta
 
-      const validade = new Date(p.validade);
-      const hojeDate = new Date(hoje);
-      hojeDate.setHours(0, 0, 0, 0);
-      const diasRestantes = Math.round(
-        (validade.getTime() - hojeDate.getTime()) / (1000 * 60 * 60 * 24)
-      );
-
-      // Vencido (dias < 0) não gera "vence em", já está vencido
-      if (diasRestantes < 0) continue;
-      // Fora da janela de alerta
-      if (diasRestantes > janela) continue;
+      const diasRestantes = diasAte(l.validade, hoje);
+      if (diasRestantes < 0) continue; // já vencido: não é "vence em", é perdeu a validade
+      if (diasRestantes > janela) continue; // fora da janela
 
       validadeProxima++;
-      const dedupeKey = `VALIDADE:${p.id}:${p.batch_id}:${hoje}`;
+      const dedupeKey = `VALIDADE:${l.produto_id}:${l.batch_id}:${hoje}`;
       const jaExiste = d
         .prepare('SELECT id FROM whatsapp_outbox WHERE dedupe_key = ?')
         .get(dedupeKey);
       if (!jaExiste && whatsappAtivo && whatsappNumero) {
-        const mensagem = `Validade: ${p.nome} (lote ${p.codigo_lote}) vence em ${diasRestantes} dia(s) (${validade.toLocaleDateString('pt-BR')}). Restam ${p.quantidade_atual} un.`;
+        const dataFormatada = new Date(`${l.validade}T12:00:00`).toLocaleDateString('pt-BR');
+        const mensagem = `Validade: ${l.produto_nome} (lote ${l.codigo_lote}) vence em ${diasRestantes} dia(s) (${dataFormatada}). Restam ${l.quantidade_atual} un.`;
         d.prepare(
-          `INSERT INTO whatsapp_outbox (id, tipo, dedupe_key, telefone, mensagem, status, tentativas, criado_em, atualizado_em)
-           VALUES (?, 'VALIDADE', ?, ?, ?, 'PENDENTE', 0, ?, ?)`
-        ).run(`wbv-${Date.now()}`, dedupeKey, whatsappNumero, mensagem, ts, ts);
+          `INSERT INTO whatsapp_outbox (tipo, dedupe_key, telefone, mensagem, status, tentativas, criado_em, atualizado_em)
+           VALUES ('VALIDADE', ?, ?, ?, 'PENDENTE', 0, ?, ?)`
+        ).run(dedupeKey, whatsappNumero, mensagem, ts, ts);
         enfileirados++;
       }
     }
@@ -152,17 +150,13 @@ export function gerarAlertas(
     d.prepare(
       `INSERT INTO audit_log (ator, acao, entidade, entidade_id, detalhe_json, criado_em)
        VALUES (?, 'Generate Alerts', 'Alert', null, ?, ?)`
-    ).run(
-      'Sistema',
-      JSON.stringify({ estoqueBaixo, validadeProxima, enfileirados }),
-      ts
-    );
+    ).run('Sistema', JSON.stringify({ estoqueBaixo, validadeProxima, enfileirados }), ts);
   });
 
   return { estoqueBaixo, validadeProxima, enfileirados };
 }
 
-export function listarAlertas(): Array<{
+export interface AlertaListado {
   tipo: string;
   produtoId: string;
   produtoNome: string;
@@ -170,27 +164,18 @@ export function listarAlertas(): Array<{
   dias?: number;
   quantidade: number;
   dedupeKey: string;
-}> {
+}
+
+export function listarAlertas(): AlertaListado[] {
   const db = getDb();
-  const hoje = hojeISO();
-  const resultado: Array<{
-    tipo: string;
-    produtoId: string;
-    produtoNome: string;
-    lote?: string;
-    dias?: number;
-    quantidade: number;
-    dedupeKey: string;
-  }> = [];
+  const hoje = hojeLocalISO();
+  const resultado: AlertaListado[] = [];
 
   const settings = db
     .prepare(
       'SELECT estoque_baixo_padrao, alerta_validade_dias_padrao FROM settings WHERE id = 1'
     )
-    .get() as {
-    estoque_baixo_padrao: number;
-    alerta_validade_dias_padrao: number;
-  };
+    .get() as { estoque_baixo_padrao: number; alerta_validade_dias_padrao: number };
 
   // Estoque baixo
   const baixo = db
@@ -237,12 +222,7 @@ export function listarAlertas(): Array<{
 
   for (const l of lotes) {
     const janela = l.alerta_validade_dias ?? Number(settings.alerta_validade_dias_padrao);
-    const validade = new Date(l.validade);
-    const hojeDate = new Date(hoje);
-    hojeDate.setHours(0, 0, 0, 0);
-    const diasRestantes = Math.round(
-      (validade.getTime() - hojeDate.getTime()) / (1000 * 60 * 60 * 24)
-    );
+    const diasRestantes = diasAte(l.validade, hoje);
 
     if (diasRestantes < 0) {
       resultado.push({
@@ -303,31 +283,37 @@ export function listOutbox(filtro: OutboxFiltro = {}): WhatsAppOutboxItem[] {
     params.push(filtro.limite);
   }
 
-  return db.prepare(sql).all(params).map(mapOutbox);
+  const rows = db.prepare(sql).all(params) as DbRow[];
+  return rows.map(mapOutbox);
 }
 
 /**
  * Claim atômico: pega o próximo item PENDENTE e marca como ENVIANDO.
  * Retorna null se não houver itens.
+ *
+ * Roda dentro de transação (BEGIN IMMEDIATE) — o claim precisa ser
+ * indivisível para que dois workers não peguem o mesmo item.
  */
 export function claimProximoOutbox(): WhatsAppOutboxItem | null {
   const db = getDb();
   const ts = now();
 
-  const row = db
-    .prepare(
-      `UPDATE whatsapp_outbox
-       SET status = 'ENVIANDO', tentativas = tentativas + 1, atualizado_em = ?
-       WHERE id = (
-         SELECT id FROM whatsapp_outbox
-         WHERE status = 'PENDENTE'
-           AND (proxima_tentativa_em IS NULL OR proxima_tentativa_em <= ?)
-         ORDER BY criado_em ASC
-         LIMIT 1
-       )
-       RETURNING *`
-    )
-    .get(ts) as any;
+  const row = withTransaction(db, (d) =>
+    d
+      .prepare(
+        `UPDATE whatsapp_outbox
+         SET status = 'ENVIANDO', tentativas = tentativas + 1, atualizado_em = ?
+         WHERE id = (
+           SELECT id FROM whatsapp_outbox
+           WHERE status = 'PENDENTE'
+             AND (proxima_tentativa_em IS NULL OR proxima_tentativa_em <= ?)
+           ORDER BY criado_em ASC
+           LIMIT 1
+         )
+         RETURNING *`
+      )
+      .get(ts, ts) as DbRow | undefined
+  );
 
   if (!row) return null;
   return mapOutbox(row);
@@ -336,48 +322,70 @@ export function claimProximoOutbox(): WhatsAppOutboxItem | null {
 export function marcarOutboxEnviado(id: number): void {
   const db = getDb();
   const ts = now();
-  db.prepare(
-    `UPDATE whatsapp_outbox SET status = 'ENVIADO', atualizado_em = ?, enviado_em = ?
-     WHERE id = ?`
-  ).run(ts, ts, id);
+  withTransaction(db, (d) => {
+    d.prepare(
+      `UPDATE whatsapp_outbox SET status = 'ENVIADO', atualizado_em = ?, enviado_em = ?
+       WHERE id = ?`
+    ).run(ts, ts, id);
+  });
 }
 
-export function marcarOutboxFalha(
-  id: number,
-  erro: string,
-  proximaTentativaEm?: string
-): void {
+export function marcarOutboxFalha(id: number, erro: string, proximaTentativaEm?: string): void {
   const db = getDb();
   const ts = now();
-  db.prepare(
-    `UPDATE whatsapp_outbox
-     SET status = 'FALHA', ultimo_erro = ?, proxima_tentativa_em = ?, atualizado_em = ?
-     WHERE id = ?`
-  ).run(erro.slice(0, 500), proximaTentativaEm ?? null, ts, id);
+  withTransaction(db, (d) => {
+    d.prepare(
+      `UPDATE whatsapp_outbox
+       SET status = 'FALHA', ultimo_erro = ?, proxima_tentativa_em = ?, atualizado_em = ?
+       WHERE id = ?`
+    ).run(erro.slice(0, 500), proximaTentativaEm ?? null, ts, id);
+  });
 }
 
 export function reenviarOutbox(id: number): Result<void> {
   const db = getDb();
-  const item = db
-    .prepare('SELECT * FROM whatsapp_outbox WHERE id = ?')
-    .get(id) as any;
-  if (!item) return fail('NAO_ENCONTRADO', 'Item da fila não encontrado');
 
-  db.prepare(
-    `UPDATE whatsapp_outbox SET status = 'PENDENTE', ultimo_erro = NULL,
-      proxima_tentativa_em = NULL, atualizado_em = ?
-     WHERE id = ? AND status IN ('FALHA', 'CANCELADO')`
-  ).run(now(), id);
+  try {
+    return withTransaction(db, (d) => {
+      const item = d.prepare('SELECT * FROM whatsapp_outbox WHERE id = ?').get(id) as DbRow | undefined;
+      if (!item) return fail('NAO_ENCONTRADO', 'Item da fila não encontrado');
 
-  return ok(undefined);
+      d.prepare(
+        `UPDATE whatsapp_outbox SET status = 'PENDENTE', ultimo_erro = NULL,
+          proxima_tentativa_em = NULL, atualizado_em = ?
+         WHERE id = ? AND status IN ('FALHA', 'CANCELADO')`
+      ).run(now(), id);
+
+      d.prepare(
+        `INSERT INTO audit_log (ator, acao, entidade, entidade_id, criado_em)
+         VALUES (?, 'Requeue Outbox', 'WhatsAppOutbox', ?, ?)`
+      ).run('Sistema', String(id), now());
+
+      return ok(undefined);
+    });
+  } catch (error: unknown) {
+    return fail('DB', error instanceof Error ? error.message : 'Erro ao reenfileirar mensagem');
+  }
 }
 
 /**
- * Backoff exponencial: 30s, 2min, 10min, 1h. Após 5 tentativas → FALHA permanente.
+ * Backoff exponencial: 30s, 2min, 10min, 1h. Após 5 tentativas → desistir.
  */
 export function proximaTentativaBackoff(tentativas: number): string | null {
   const atrasosMs = [30_000, 120_000, 600_000, 3_600_000];
   if (tentativas >= atrasosMs.length + 1) return null; // desiste
   const atraso = atrasosMs[Math.min(tentativas - 1, atrasosMs.length - 1)];
   return new Date(Date.now() + atraso).toISOString();
+}
+
+/** Lê as configurações de WhatsApp do banco. */
+export function getConfigWhatsApp(): { numero?: string; ativo: boolean } {
+  const db = getDb();
+  const row = db
+    .prepare('SELECT whatsapp_numero, whatsapp_ativo FROM settings WHERE id = 1')
+    .get() as { whatsapp_numero: string | null; whatsapp_ativo: number } | undefined;
+  return {
+    numero: row?.whatsapp_numero ?? undefined,
+    ativo: Number(row?.whatsapp_ativo ?? 0) === 1,
+  };
 }

@@ -35,25 +35,57 @@ export function getDb(): Database.Database {
 }
 
 /**
+ * Resultado de domínio que indica falha (usado para abortar a transação).
+ * Verificação estrutural: não importa nada, evitando ciclo com src/lib.
+ */
+function ehResultadoComFalha(valor: unknown): valor is { ok: false; error: unknown } {
+  return (
+    typeof valor === 'object' &&
+    valor !== null &&
+    'ok' in valor &&
+    (valor as { ok: unknown }).ok === false
+  );
+}
+
+/**
  * Executa fn dentro de uma transação atômica (BEGIN IMMEDIATE).
- * Qualquer erro dispara ROLLBACK e propaga a exceção.
- * Proibido iniciar transações aninhadas.
+ *
+ * - Se fn lançar → ROLLBACK e a exceção é propagada.
+ * - Se fn devolver um Result com `ok: false` → ROLLBACK e o valor é devolvido
+ *   (nada é persistido; validações que falham no meio não deixam estado parcial).
+ * - Caso contrário → COMMIT.
+ *
+ * Transações aninhadas são proibidas: use funções internas que recebem `d`.
  */
 export function withTransaction<T>(database: Database.Database, fn: (d: Database.Database) => T): T {
+  if (database.inTransaction) {
+    throw new Error('Transação aninhada não é permitida');
+  }
+
   database.exec('BEGIN IMMEDIATE');
+  let resultado: T;
   try {
-    const result = fn(database);
-    database.exec('COMMIT');
-    return result;
+    resultado = fn(database);
   } catch (error) {
     try {
       database.exec('ROLLBACK');
     } catch (rollbackError) {
-      // ROLLBACK falhou — estado possivelmente inconsistente, logar
       console.error('Falha no ROLLBACK:', rollbackError);
     }
     throw error;
   }
+
+  if (ehResultadoComFalha(resultado)) {
+    try {
+      database.exec('ROLLBACK');
+    } catch (rollbackError) {
+      console.error('Falha no ROLLBACK:', rollbackError);
+    }
+    return resultado;
+  }
+
+  database.exec('COMMIT');
+  return resultado;
 }
 
 export function closeDb(): void {

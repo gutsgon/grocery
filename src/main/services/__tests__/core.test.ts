@@ -8,7 +8,6 @@ import path from 'path';
 import fs from 'fs';
 import os from 'os';
 
-// Mock do electron para app.getPath('userData') apontar para temp
 vi.mock('electron', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'emporio-test-'));
   return {
@@ -22,7 +21,6 @@ vi.mock('electron', () => {
     BrowserWindow: vi.fn(),
     ipcMain: { handle: vi.fn(), on: vi.fn() },
     dialog: { showSaveDialog: vi.fn(), showOpenDialog: vi.fn() },
-    __tempDir: tmpDir,
   } as any;
 });
 
@@ -52,11 +50,11 @@ import {
 } from '../alertas';
 
 let dbPath: string;
+const testTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'emporio-test-'));
 
 beforeEach(() => {
   closeDb();
-  const tmpDir = (vi.mocked(require('electron').app) as any).__tempDir;
-  dbPath = path.join(tmpDir, `test-${Date.now()}.sqlite`);
+  dbPath = path.join(testTmpDir, `test-${Date.now()}.sqlite`);
 });
 
 afterEach(() => {
@@ -73,7 +71,7 @@ function criarProdutoUN(nome = 'Item UN', estoque = 10, preco = 1000): string {
     'op'
   );
   expect(r.ok).toBe(true);
-  return r.data.id;
+  return (r as any).data.id;
 }
 
 function criarProdutoG(nome = 'Item G', estoque = 1000, precoKg = 4000): string {
@@ -82,18 +80,18 @@ function criarProdutoG(nome = 'Item G', estoque = 1000, precoKg = 4000): string 
     'op'
   );
   expect(r.ok).toBe(true);
-  return r.data.id;
+  return (r as any).data.id;
 }
 
 /* ── Teste 1: Migração ───────────────────────────────────────── */
 
 describe('Migração do banco', () => {
-  it('cria todas as tabelas e define user_version = 1', () => {
+  it('cria todas as tabelas e define user_version = 2', () => {
     const db = openTestDb();
     initDb();
 
     const version = db.pragma('user_version', { simple: true }) as number;
-    expect(version).toBe(1);
+    expect(version).toBe(2);
 
     const tabelas = db
       .prepare("SELECT name FROM sqlite_master WHERE type='table'")
@@ -104,11 +102,12 @@ describe('Migração do banco', () => {
       'stock_movements', 'cash_sessions', 'sales', 'sale_items',
       'sale_returns', 'cash_movements', 'finance_entries',
       'whatsapp_outbox', 'counters', 'audit_log',
+      'idempotency_keys', 'sale_item_batches',
     ]) {
       expect(nomes).toContain(t);
     }
 
-    const fk = db.pragma('foreign_key_check', { simple: true }) as any[];
+    const fk = db.pragma('foreign_key_check') as any[];
     expect(fk.length).toBe(0);
 
     closeDb();
@@ -119,7 +118,7 @@ describe('Migração do banco', () => {
     initDb();
     initDb();
     const version = db.pragma('user_version', { simple: true }) as number;
-    expect(version).toBe(1);
+    expect(version).toBe(2);
     closeDb();
   });
 });
@@ -150,7 +149,7 @@ describe('Produtos', () => {
     expect(r.ok).toBe(true);
     if (!r.ok) return;
 
-    const p = getProductById(r.data.id);
+    const p = getProductById((r as any).data.id);
     expect(p).toBeDefined();
     expect(p!.nome).toBe('Chá Verde 50g');
     expect(p!.tipoVenda).toBe('UN');
@@ -183,10 +182,10 @@ describe('Produtos', () => {
     );
     expect(r.ok).toBe(true);
 
-    const d = desativarProduct(r.data.id, 'op');
+    const d = desativarProduct((r as any).data.id, 'op');
     expect(d.ok).toBe(true);
 
-    const p = getProductById(r.data.id);
+    const p = getProductById((r as any).data.id);
     expect(p!.ativo).toBe(false);
   });
 
@@ -200,7 +199,7 @@ describe('Produtos', () => {
       'op'
     );
     expect(r2.ok).toBe(false);
-    expect(r2.error.code).toBe('CONFLITO');
+    expect((r2 as any).error.code).toBe('CONFLITO');
   });
 
   it('entrada de estoque com lote', () => {
@@ -212,7 +211,7 @@ describe('Produtos', () => {
 
     const lote = createBatch(
       {
-        productId: prod.data.id,
+        productId: (prod as any).data.id,
         codigoLote: 'LT-001',
         quantidade: 1000,
         validade: '2027-12-31',
@@ -224,7 +223,7 @@ describe('Produtos', () => {
 
     const entrada = entradaEstoque(
       {
-        productId: prod.data.id,
+        productId: (prod as any).data.id,
         quantidade: 500,
         codigoLote: 'LT-002',
         validade: '2028-01-31',
@@ -235,10 +234,10 @@ describe('Produtos', () => {
     );
     expect(entrada.ok).toBe(true);
 
-    const p = getProductById(prod.data.id);
+    const p = getProductById((prod as any).data.id);
     expect(p!.estoqueAtual).toBe(1500);
 
-    const movimentos = getStockMovements(prod.data.id);
+    const movimentos = getStockMovements((prod as any).data.id);
     expect(movimentos.length).toBeGreaterThanOrEqual(2);
   });
 
@@ -250,18 +249,18 @@ describe('Produtos', () => {
     expect(prod.ok).toBe(true);
 
     const r1 = entradaEstoque(
-      { productId: prod.data.id, quantidade: 10, idempotencyKey: 'idem-1' },
+      { productId: (prod as any).data.id, quantidade: 10, idempotencyKey: 'idem-1' },
       'op'
     );
     expect(r1.ok).toBe(true);
 
     const r2 = entradaEstoque(
-      { productId: prod.data.id, quantidade: 10, idempotencyKey: 'idem-1' },
+      { productId: (prod as any).data.id, quantidade: 10, idempotencyKey: 'idem-1' },
       'op'
     );
     expect(r2.ok).toBe(true);
 
-    const p = getProductById(prod.data.id);
+    const p = getProductById((prod as any).data.id);
     expect(p!.estoqueAtual).toBe(10);
   });
 
@@ -273,20 +272,20 @@ describe('Produtos', () => {
     expect(prod.ok).toBe(true);
 
     const r1 = createBatch(
-      { productId: prod.data.id, codigoLote: 'LT-RB', quantidade: 10, custoCentavos: 100 },
+      { productId: (prod as any).data.id, codigoLote: 'LT-RB', quantidade: 10, custoCentavos: 100 },
       'op'
     );
     expect(r1.ok).toBe(true);
 
     const r2 = createBatch(
-      { productId: prod.data.id, codigoLote: 'LT-RB', quantidade: 10, custoCentavos: 100 },
+      { productId: (prod as any).data.id, codigoLote: 'LT-RB', quantidade: 10, custoCentavos: 100 },
       'op'
     );
     expect(r2.ok).toBe(false);
-    expect(r2.error.code).toBe('CONFLITO');
+    expect((r2 as any).error.code).toBe('CONFLITO');
 
-    const p = getProductById(prod.data.id);
-    expect(p!.estoqueAtual).toBe(10); // apenas o primeiro lote
+    const p = getProductById((prod as any).data.id);
+    expect(p!.estoqueAtual).toBe(10);
   });
 });
 
@@ -315,10 +314,10 @@ describe('Vendas', () => {
     expect(r.ok).toBe(true);
     if (!r.ok) return;
 
-    expect(r.data.numero).toMatch(/^V-\d{8}-0001$/);
-    expect(r.data.totalCentavos).toBe(3000);
-    expect(r.data.trocoCentavos).toBe(2000);
-    expect(r.data.status).toBe('CONFIRMADA');
+    expect((r as any).data.numero).toMatch(/^V-\d{8}-0001$/);
+    expect((r as any).data.totalCentavos).toBe(3000);
+    expect((r as any).data.trocoCentavos).toBe(2000);
+    expect((r as any).data.status).toBe('CONFIRMADA');
 
     const p = getProductById(pid);
     expect(p!.estoqueAtual).toBe(7);
@@ -338,7 +337,7 @@ describe('Vendas', () => {
     expect(r.ok).toBe(true);
     if (!r.ok) return;
 
-    expect(r.data.totalCentavos).toBe(1000);
+    expect((r as any).data.totalCentavos).toBe(1000);
 
     const p = getProductById(pid);
     expect(p!.estoqueAtual).toBe(750);
@@ -367,8 +366,8 @@ describe('Vendas', () => {
       operador: 'op',
     });
     expect(r2.ok).toBe(true);
-    expect(r2.data.numero).toBe(r1.data.numero);
-    expect(r2.data.totalCentavos).toBe(1000);
+    expect((r2 as any).data.numero).toBe((r1 as any).data.numero);
+    expect((r2 as any).data.totalCentavos).toBe(1000);
 
     const p = getProductById(pid);
     expect(p!.estoqueAtual).toBe(9);
@@ -387,7 +386,7 @@ describe('Vendas', () => {
         operador: 'op',
       });
       expect(r.ok).toBe(true);
-      expect(r.data.numero).toMatch(new RegExp(`-${String(i).padStart(4, '0')}$`));
+      expect((r as any).data.numero).toMatch(new RegExp(`-${String(i).padStart(4, '0')}$`));
     }
   });
 
@@ -403,7 +402,72 @@ describe('Vendas', () => {
       operador: 'op',
     });
     expect(r.ok).toBe(false);
-    expect(r.error.code).toBe('ESTOQUE_INSUFICIENTE');
+    expect((r as any).error.code).toBe('ESTOQUE_INSUFICIENTE');
+  });
+
+  it('venda cancelada não libera número (sem furos na sequência)', () => {
+    const pid = criarProdutoUN();
+
+    const r1 = confirmarVenda({
+      idempotencyKey: 'furo-001',
+      itens: [{
+        productId: pid, productName: 'Item UN', quantidade: 1,
+        tipoVenda: 'UN', precoCentavos: 1000, custoCentavos: 600, totalCentavos: 1000,
+      }],
+      formaPagamento: 'PIX',
+      operador: 'op',
+    });
+    expect(r1.ok).toBe(true);
+    expect((r1 as any).data.numero).toMatch(/-0001$/);
+
+    const cancelamento = cancelarVenda({
+      saleId: (r1 as any).data.id,
+      idempotencyKey: 'furo-002',
+      motivo: 'Cancelada pelo teste',
+      operador: 'op',
+    });
+    expect(cancelamento.ok).toBe(true);
+
+    const r2 = confirmarVenda({
+      idempotencyKey: 'furo-003',
+      itens: [{
+        productId: pid, productName: 'Item UN', quantidade: 1,
+        tipoVenda: 'UN', precoCentavos: 1000, custoCentavos: 600, totalCentavos: 1000,
+      }],
+      formaPagamento: 'PIX',
+      operador: 'op',
+    });
+    expect(r2.ok).toBe(true);
+    // O número 0002 foi consumido pela venda cancelada
+    expect((r2 as any).data.numero).toMatch(/-0002$/);
+  });
+
+  it('preço granel: 250 g a R$ 39,90/kg = 998 centavos (arredondamento do servidor)', () => {
+    const r = saveProduct(
+      {
+        nome: 'Chá a granel',
+        tipoVenda: 'G',
+        precoVendaCentavos: 3990, // R$ 39,90 por kg
+        custoCentavos: 2000,
+        estoqueAtual: 1000,
+        ativo: true,
+      },
+      'op'
+    );
+    expect(r.ok).toBe(true);
+    const pid = (r as any).data.id;
+
+    const venda = confirmarVenda({
+      idempotencyKey: 'round-001',
+      itens: [{
+        productId: pid, productName: 'Chá a granel', quantidade: 250,
+        tipoVenda: 'G', precoCentavos: 0, custoCentavos: 0, totalCentavos: 0,
+      }],
+      formaPagamento: 'PIX',
+      operador: 'op',
+    });
+    expect(venda.ok).toBe(true);
+    expect((venda as any).data.totalCentavos).toBe(998);
   });
 
   it('lista vendas e itens', () => {
@@ -453,7 +517,7 @@ describe('Alterar, Cancelar e Estornar', () => {
     expect(getProductById(pid)!.estoqueAtual).toBe(5);
 
     const alterada = alterarVenda({
-      saleId: venda.data.id,
+      saleId: (venda as any).data.id,
       idempotencyKey: 'alt-002',
       itens: [{ productId: pid, productName: 'Item UN', quantidade: 1, tipoVenda: 'UN', precoCentavos: 1000, custoCentavos: 600, totalCentavos: 1000 }],
       formaPagamento: 'DINHEIRO',
@@ -462,8 +526,8 @@ describe('Alterar, Cancelar e Estornar', () => {
     expect(alterada.ok).toBe(true);
     // 10 - 5 = 5; estorna 5 → 10; baixa 1 → 9
     expect(getProductById(pid)!.estoqueAtual).toBe(9);
-    expect(alterada.data.totalCentavos).toBe(1000);
-    expect(alterada.data.status).toBe('CONFIRMADA');
+    expect((alterada as any).data.totalCentavos).toBe(1000);
+    expect((alterada as any).data.status).toBe('CONFIRMADA');
   });
 
   it('estorno parcial de item', () => {
@@ -471,51 +535,53 @@ describe('Alterar, Cancelar e Estornar', () => {
     const venda = confirmarVenda({
       idempotencyKey: 'est-001',
       itens: [{ productId: pid, productName: 'Item UN', quantidade: 3, tipoVenda: 'UN', precoCentavos: 1000, custoCentavos: 600, totalCentavos: 3000 }],
-      formaPagamento: 'DINHEIRO',
+      formaPagamento: 'PIX',
       operador: 'op',
     });
     expect(venda.ok).toBe(true);
 
-    const itens = listSaleItems(venda.data.id);
+    const itens = listSaleItems((venda as any).data.id);
     const saleItemId = itens[0].id;
 
     const r1 = estornarItens({
-      saleId: venda.data.id,
+      saleId: (venda as any).data.id,
       idempotencyKey: 'est-002',
       itens: [{ saleItemId, quantidade: 1 }],
       motivo: 'Cliente desistiu',
       operador: 'op',
     });
     expect(r1.ok).toBe(true);
-    expect(r1.data.status).toBe('ESTORNO_PARCIAL');
+    expect((r1 as any).data.status).toBe('ESTORNO_PARCIAL');
     expect(getProductById(pid)!.estoqueAtual).toBe(8);
 
     // Tenta estornar além do restante
     const r2 = estornarItens({
-      saleId: venda.data.id,
+      saleId: (venda as any).data.id,
       idempotencyKey: 'est-003',
       itens: [{ saleItemId, quantidade: 3 }],
       motivo: 'Erro',
       operador: 'op',
     });
     expect(r2.ok).toBe(false);
-    expect(r2.error.code).toBe('ESTORNO_EXCEDE_QUANTIDADE');
+    expect((r2 as any).error.code).toBe('ESTORNO_EXCEDE_QUANTIDADE');
 
     // Estorna o restante
     const r3 = estornarItens({
-      saleId: venda.data.id,
+      saleId: (venda as any).data.id,
       idempotencyKey: 'est-004',
       itens: [{ saleItemId, quantidade: 2 }],
       motivo: 'Resto',
       operador: 'op',
     });
     expect(r3.ok).toBe(true);
-    expect(r3.data.status).toBe('CANCELADA');
+    expect((r3 as any).data.status).toBe('CANCELADA');
     expect(getProductById(pid)!.estoqueAtual).toBe(10);
   });
 
   it('cancelar venda inteira devolve estoque', () => {
     const pid = criarProdutoUN(); // estoque 10
+    abrirCaixa({ operador: 'caixa1', aberturaCentavos: 0 });
+
     const venda = confirmarVenda({
       idempotencyKey: 'can-001',
       itens: [{ productId: pid, productName: 'Item UN', quantidade: 4, tipoVenda: 'UN', precoCentavos: 1000, custoCentavos: 600, totalCentavos: 4000 }],
@@ -525,14 +591,37 @@ describe('Alterar, Cancelar e Estornar', () => {
     expect(venda.ok).toBe(true);
 
     const r = cancelarVenda({
-      saleId: venda.data.id,
+      saleId: (venda as any).data.id,
       idempotencyKey: 'can-002',
       motivo: 'Erro operacional',
       operador: 'op',
     });
     expect(r.ok).toBe(true);
-    expect(r.data.status).toBe('CANCELADA');
+    expect((r as any).data.status).toBe('CANCELADA');
     expect(getProductById(pid)!.estoqueAtual).toBe(10);
+  });
+
+  it('cancelar venda em dinheiro sem caixa aberto retorna CAIXA_FECHADO', () => {
+    const pid = criarProdutoUN();
+    const venda = confirmarVenda({
+      idempotencyKey: 'can-sess-001',
+      itens: [{ productId: pid, productName: 'Item UN', quantidade: 1, tipoVenda: 'UN', precoCentavos: 1000, custoCentavos: 600, totalCentavos: 1000 }],
+      formaPagamento: 'DINHEIRO',
+      operador: 'op',
+    });
+    expect(venda.ok).toBe(true);
+
+    const r = cancelarVenda({
+      saleId: (venda as any).data.id,
+      idempotencyKey: 'can-sess-002',
+      motivo: 'Sem caixa',
+      operador: 'op',
+    });
+    expect(r.ok).toBe(false);
+    expect((r as any).error.code).toBe('CAIXA_FECHADO');
+    // Nenhum efeito colateral: estoque intacto e venda ainda confirmada
+    expect(getProductById(pid)!.estoqueAtual).toBe(9);
+    expect((venda as any).data.status).toBe('CONFIRMADA');
   });
 });
 
@@ -562,7 +651,7 @@ describe('Caixa', () => {
     });
     expect(m.ok).toBe(true);
 
-    const mov = getMovimentoCaixa(sessao!.id);
+    const mov = getMovimentoCaixa((aberta as any).data.id);
     expect(mov.saidasCentavos).toBe(5000);
 
     const fechada = fecharCaixa({
@@ -571,7 +660,7 @@ describe('Caixa', () => {
       operador: 'caixa1',
     });
     expect(fechada.ok).toBe(true);
-    expect(fechada.data.status).toBe('FECHADO');
+    expect((fechada as any).data.status).toBe('FECHADO');
   });
 
   it('não abre segunda sessão enquanto uma aberta', () => {
@@ -580,13 +669,13 @@ describe('Caixa', () => {
 
     const r2 = abrirCaixa({ operador: 'b', aberturaCentavos: 1000 });
     expect(r2.ok).toBe(false);
-    expect(r2.error.code).toBe('CONFLITO');
+    expect((r2 as any).error.code).toBe('CONFLITO');
   });
 
   it('não fecha caixa sem sessão aberta', () => {
     const r = fecharCaixa({ fechamentoCentavos: 0, diferencaCentavos: 0, operador: 'x' });
     expect(r.ok).toBe(false);
-    expect(r.error.code).toBe('CAIXA_FECHADO');
+    expect((r as any).error.code).toBe('CAIXA_FECHADO');
   });
 });
 
@@ -628,15 +717,19 @@ describe('Financeiro', () => {
     expect(pagar[0].status).toBe('ABERTA');
 
     const q1 = quitarFinanceiro({
-      id: r.data.id, idempotencyKey: 'quitar-001',
-      valorCentavos: 150000, operador: 'op',
+      id: (r as any).data.id,
+      idempotencyKey: 'quitar-001',
+      valorCentavos: 150000,
+      operador: 'op',
     });
     expect(q1.ok).toBe(true);
 
     // Idempotência da quitação
     const q2 = quitarFinanceiro({
-      id: r.data.id, idempotencyKey: 'quitar-001',
-      valorCentavos: 150000, operador: 'op',
+      id: (r as any).data.id,
+      idempotencyKey: 'quitar-001',
+      valorCentavos: 150000,
+      operador: 'op',
     });
     expect(q2.ok).toBe(true);
 
@@ -658,7 +751,7 @@ describe('Financeiro', () => {
     });
     expect(r.ok).toBe(true);
 
-    const c = cancelarFinanceiro(r.data.id, 'Não vai pagar', 'op');
+    const c = cancelarFinanceiro((r as any).data.id, 'Não vai pagar', 'op');
     expect(c.ok).toBe(true);
 
     const todas = listFinanceiro({ status: 'CANCELADA' });
@@ -724,8 +817,8 @@ describe('Alertas e Outbox', () => {
     const db = getDb();
     const ts = new Date().toISOString();
     db.prepare(
-      `INSERT INTO whatsapp_outbox (id, tipo, dedupe_key, telefone, mensagem, status, tentativas, criado_em, atualizado_em)
-       VALUES ('wb-1', 'VALIDADE', 'dedupe-1', '+5511999999999', 'Teste', 'PENDENTE', 0, ?, ?)`
+      `INSERT INTO whatsapp_outbox (tipo, dedupe_key, telefone, mensagem, status, tentativas, criado_em, atualizado_em)
+       VALUES ('VALIDADE', 'dedupe-1', '+5511999999999', 'Teste', 'PENDENTE', 0, ?, ?)`
     ).run(ts, ts);
     closeDb();
     openTestDb();
@@ -745,8 +838,8 @@ describe('Alertas e Outbox', () => {
     const db = getDb();
     const ts = new Date().toISOString();
     db.prepare(
-      `INSERT INTO whatsapp_outbox (id, tipo, dedupe_key, telefone, mensagem, status, tentativas, criado_em, atualizado_em, ultimo_erro)
-       VALUES ('wb-2', 'VALIDADE', 'dedupe-2', '+5511999999999', 'Teste falha', 'FALHA', 3, ?, ?, 'erro temporário')`
+      `INSERT INTO whatsapp_outbox (tipo, dedupe_key, telefone, mensagem, status, tentativas, criado_em, atualizado_em, ultimo_erro)
+       VALUES ('VALIDADE', 'dedupe-2', '+5511999999999', 'Teste falha', 'FALHA', 3, ?, ?, 'erro temporário')`
     ).run(ts, ts);
     closeDb();
     openTestDb();
@@ -770,7 +863,7 @@ describe('Alertas e Outbox', () => {
     expect(atraso1).not.toBeNull();
     expect(atraso6).toBeNull();
     const atraso2 = proximaTentativaBackoff(2)!;
-    expect(new Date(atraso2)).toBeGreaterThan(new Date(atraso1!));
+    expect(new Date(atraso2).getTime()).toBeGreaterThan(new Date(atraso1!).getTime());
   });
 
   it('resumo de alertas', () => {
@@ -814,11 +907,14 @@ describe('Invariante de estoque', () => {
 
     const p = getProductById(pid)!;
     const movimentos = getStockMovements(pid);
+    // Ledger assinado: entrada +, saída −. A soma do ledger é o estoque.
+    const somaLedger = movimentos.reduce((s, m) => s + m.quantidade, 0);
     const saidas = movimentos
       .filter((m) => m.tipo === 'VENDA')
-      .reduce((s, m) => s + m.quantidade, 0);
+      .reduce((s, m) => s + Math.abs(m.quantidade), 0);
 
+    expect(saidas).toBe(3);
+    expect(somaLedger).toBe(p.estoqueAtual);
     expect(p.estoqueAtual).toBe(10 - saidas);
   });
 });
-

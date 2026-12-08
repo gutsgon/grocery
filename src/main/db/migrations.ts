@@ -86,7 +86,8 @@ CREATE TABLE IF NOT EXISTS cash_sessions (
   esperado_centavos INTEGER,
   diferenca_centavos INTEGER,
   status TEXT NOT NULL CHECK (status IN ('ABERTO','FECHADO')),
-  observacao TEXT
+  observacao TEXT,
+  criado_em TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS sales (
@@ -195,6 +196,44 @@ CREATE TABLE IF NOT EXISTS audit_log (
 );
 
 PRAGMA user_version = 1;
+    `,
+  },
+  {
+    // v2 — Tabelas aditivas (nunca editar migrations já aplicadas).
+    // 1) idempotency_keys: registro genérico de chaves de idempotência para
+    //    operações que não possuem coluna própria (entrada de estoque,
+    //    alteração/cancelamento/estorno de venda, quitação financeira).
+    // 2) sale_item_batches: vínculo item de venda × lote consumido, para
+    //    devolver o estoque exatamente ao lote de origem (FEFO reversível).
+    // 3) sale_items.substituido: marca itens substituídos por uma alteração
+    //    (mantidos por histórico/FK, mas fora da venda corrente).
+    // 4) sale_returns.batch_id: lote de origem do estorno — permite devolver
+    //    o estoque exatamente ao lote que foi consumido (FEFO reversível).
+    version: 2,
+    sql: `
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+  escopo TEXT NOT NULL,
+  chave TEXT NOT NULL,
+  entidade_id TEXT,
+  criado_em TEXT NOT NULL,
+  PRIMARY KEY (escopo, chave)
+);
+
+CREATE TABLE IF NOT EXISTS sale_item_batches (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sale_item_id TEXT NOT NULL REFERENCES sale_items(id) ON DELETE CASCADE,
+  batch_id TEXT REFERENCES product_batches(id) ON DELETE SET NULL,
+  quantidade INTEGER NOT NULL CHECK (quantidade > 0),
+  UNIQUE (sale_item_id, batch_id)
+);
+CREATE INDEX IF NOT EXISTS idx_sib_item ON sale_item_batches(sale_item_id);
+
+ALTER TABLE sale_items ADD COLUMN substituido INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS idx_items_substituido ON sale_items(sale_id, substituido);
+
+ALTER TABLE sale_returns ADD COLUMN batch_id TEXT REFERENCES product_batches(id) ON DELETE SET NULL;
+
+PRAGMA user_version = 2;
     `,
   },
 ];
