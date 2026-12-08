@@ -1,0 +1,150 @@
+/**
+ * Inicialização do banco: aplica migrations e insere dados iniciais (seed) apenas
+ * quando o banco está vazio (primeira execução).
+ */
+
+import Database from 'better-sqlite3';
+import { getDb, withTransaction } from './db';
+import { MIGRATIONS, CURRENT_VERSION } from './migrations';
+
+const NOW = () => new Date().toISOString();
+
+function applyMigrations(db: Database.Database): void {
+  const row = db.pragma('user_version', { simple: true }) as number;
+  const current = Number(row) || 0;
+
+  if (current >= CURRENT_VERSION) return;
+
+  withTransaction(db, (d) => {
+    for (const migration of MIGRATIONS) {
+      if (migration.version > current) {
+        d.exec(migration.sql);
+      }
+    }
+  });
+}
+
+function seedIfEmpty(db: Database.Database): void {
+  const count = db
+    .prepare('SELECT COUNT(*) AS c FROM products')
+    .get() as { c: number };
+  if (count.c > 0) return;
+
+  withTransaction(db, (d) => {
+    const now = NOW();
+
+    // Settings padrão (PT-BR / BRL)
+    d.prepare(
+      `INSERT INTO settings (id, nome_loja, endereco, telefone, cnpj, whatsapp_numero,
+        whatsapp_ativo, alerta_validade_dias_padrao, estoque_baixo_padrao, atualizado_em)
+       VALUES (1, ?, ?, ?, ?, ?, 0, 7, 5, ?)`
+    ).run(
+      'Empório Natural',
+      null,
+      null,
+      null,
+      null,
+      now
+    );
+
+    // Categorias iniciais
+    const categorias = [
+      { id: 'cat-cafe', nome: 'Cafés' },
+      { id: 'cat-cha', nome: 'Chás' },
+      { id: 'cat-tempero', nome: 'Temperos' },
+      { id: 'cat-granel', nome: 'Grãos & Granel' },
+      { id: 'cat-doce', nome: 'Doces & Naturais' },
+    ];
+    const insCat = d.prepare(
+      'INSERT INTO categories (id, nome, ativo) VALUES (?, ?, 1)'
+    );
+    for (const c of categorias) insCat.run(c.id, c.nome);
+
+    // Produtos de exemplo (seed apenas para desenvolvimento/teste)
+    const insProd = d.prepare(
+      `INSERT INTO products (id, nome, categoria_id, codigo_barras, tipo_venda,
+        preco_venda_centavos, custo_centavos, estoque_atual, estoque_minimo,
+        alerta_validade_dias, ativo, criado_em, atualizado_em)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+    );
+    const insBatch = d.prepare(
+      `INSERT INTO product_batches (id, product_id, codigo_lote, quantidade_inicial,
+        quantidade_atual, validade, custo_centavos, recebido_em, criado_em)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    const insMov = d.prepare(
+      `INSERT INTO stock_movements (product_id, batch_id, tipo, quantidade, sale_id,
+        sale_item_id, motivo, criado_em)
+       VALUES (?, ?, 'ENTRADA', ?, null, null, ?, ?)`
+    );
+
+    const produtos: Array<{
+      id: string;
+      nome: string;
+      cat: string;
+      barras?: string;
+      tipo: 'UN' | 'G';
+      precoKgCentavos: number;
+      custo: number;
+      qtd: number;
+      min: number;
+      alertaDias?: number;
+      lote?: string;
+      validade?: string;
+    }> = [
+      { id: 'prd-cha-verde', nome: 'Chá Verde 50g', cat: 'cat-cha', tipo: 'UN', precoKgCentavos: 0, custo: 800, qtd: 30, min: 5, lote: 'LT-2026-001', validade: '2027-06-01' },
+      { id: 'prd-canela', nome: 'Canela em Pó (granel)', cat: 'cat-tempero', barras: '7891000000001', tipo: 'G', precoKgCentavos: 4500, custo: 2200, qtd: 1000, min: 200, alertaDias: 3 },
+      { id: 'prd-cafe', nome: 'Café Moído 250g', cat: 'cat-cafe', barras: '7891000000002', tipo: 'UN', precoKgCentavos: 0, custo: 1500, qtd: 20, min: 5 },
+      { id: 'prd-azeite', nome: 'Azeite de Oliva 500ml', cat: 'cat-granel', barras: '7891000000003', tipo: 'UN', precoKgCentavos: 0, custo: 3500, qtd: 12, min: 3 },
+      { id: 'prd-pimenta', nome: 'Pimenta-do-Reino (granel)', cat: 'cat-tempero', tipo: 'G', precoKgCentavos: 3200, custo: 1500, qtd: 500, min: 100, lote: 'LT-2026-002', validade: '2026-12-15', alertaDias: 5 },
+    ];
+
+    for (const p of produtos) {
+      insProd.run(
+        p.id,
+        p.nome,
+        p.cat,
+        p.barras ?? null,
+        p.tipo,
+        p.tipo === 'G' ? p.precoKgCentavos : p.precoKgCentavos > 0 ? p.precoKgCentavos : 1200,
+        p.custo,
+        p.qtd,
+        p.min,
+        p.alertaDias ?? null,
+        now,
+        now
+      );
+      if (p.lote) {
+        const batchId = `batch-${p.id}-${p.lote}`;
+        insBatch.run(
+          batchId,
+          p.id,
+          p.lote,
+          p.qtd,
+          p.qtd,
+          p.validade ?? null,
+          p.custo,
+          now,
+          now
+        );
+        insMov.run(p.id, batchId, p.qtd, 'Entrada inicial (seed)', now);
+      } else {
+        insMov.run(p.id, null, p.qtd, 'Entrada inicial (seed)', now);
+      }
+    }
+
+    // Contador de vendas diárias
+    d.prepare('INSERT INTO counters (nome, valor) VALUES (?, 0)').run('venda_diaria');
+
+    d.prepare(
+      `INSERT INTO audit_log (ator, acao, entidade, entidade_id, detalhe_json, criado_em)
+       VALUES (?, 'Sistema', 'Seed', null, ?, ?)`
+    ).run('Sistema', JSON.stringify({ msg: 'Banco inicializado com dados de exemplo' }), now);
+  });
+}
+
+export function initDb(): void {
+  const db = getDb();
+  applyMigrations(db);
+  seedIfEmpty(db);
+}
