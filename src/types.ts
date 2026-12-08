@@ -67,7 +67,7 @@ export interface CartItem {
   precoCentavos: number; // snapshot: UN=por unidade, G=por kg
   custoCentavos: number;
   totalCentavos: number;
-  quantidadeEstornada: number;
+  quantidadeEstornada?: number;
 }
 
 export interface SaleItem {
@@ -102,6 +102,8 @@ export interface Sale {
   atualizadoEm: string;
   canceladoEm?: string;
   motivoCancelamento?: string;
+  /** true quando a resposta veio de um replay da mesma idempotencyKey (sem efeitos colaterais) */
+  replayed?: boolean;
 }
 
 export interface Expense {

@@ -11,6 +11,8 @@ export type ErrorCode =
   | 'ESTORNO_EXCEDE_QUANTIDADE'
   | 'CAIXA_FECHADO'
   | 'CONFLITO'
+  | 'LOTE_VENCIDO'
+  | 'LOTE_INCONSISTENTE'
   | 'DB'
   | 'INTERNO';
 
