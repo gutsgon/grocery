@@ -19,7 +19,7 @@
     "electron:build": "vite build && npm run electron:build-main && electron-builder",
     "electron:pack": "electron-builder --dir",
     "test": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "npm run build && npm run electron:build-main && playwright test"
   },
   "build": {
     "appId": "br.com.emporio.app",
