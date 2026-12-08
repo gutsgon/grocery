@@ -37,13 +37,7 @@ const electronAPI = {
     return ipcRenderer.invoke('janela:abrirGestao');
   },
 
-  /** Backup / import / print (legado, mantido até a Spec 02). */
-  exportDatabaseFile(dataString: string) {
-    return ipcRenderer.invoke('export-db-file', dataString);
-  },
-  importDatabaseFile() {
-    return ipcRenderer.invoke('import-db-file');
-  },
+  /** Impressão de cupom (usa a janela focada). */
   printReceipt(options?: Record<string, unknown>) {
     return ipcRenderer.invoke('print-receipt', options ?? {});
   },

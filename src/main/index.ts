@@ -4,13 +4,13 @@
  * Compilado para dist-electron/main.js antes de rodar em produção.
  */
 
-import { app, BrowserWindow, ipcMain, dialog } from 'electron';
+import { app, BrowserWindow, ipcMain } from 'electron';
 import path from 'path';
 import fs from 'fs';
-import { openDb, closeDb, getDb } from './db/db';
+import { openDb, closeDb } from './db/db';
 import { initDb } from './db/init';
+import { backupAutomatico } from './db/backup';
 import { registerIpcHandlers } from './ipc';
-import { IPC_EVENT_DATA_CHANGED } from '../ipc-contract';
 
 const WINDOWS = {
   pdv: { title: 'Empório — Caixa', width: 1366, height: 900 },
@@ -90,6 +90,9 @@ if (!gotTheLock) {
     // Registra handlers de IPC
     registerIpcHandlers();
 
+    // Backup automático (um por dia; mantém os 14 mais recentes)
+    void backupAutomatico();
+
     // Cria janela PDV (abre direto)
     createWindow('pdv');
 
@@ -124,57 +127,23 @@ ipcMain.handle('janela:abrirGestao', () => {
   return { opened: true };
 });
 
-/* ── IPC legado de backup/impressão (mantido temporariamente) ─── */
+/* ── Impressão de cupom ───────────────────────────────────────── */
 
-ipcMain.handle('export-db-file', async (event, dataString: string) => {
-  const win = windows.pdv || windows.gestao;
-  if (!win) return { success: false };
-  const { filePath } = await dialog.showSaveDialog(win, {
-    title: 'Exportar backup do Empório',
-    defaultPath: `emporio_backup_${new Date().toISOString().split('T')[0]}.sqlite`,
-    filters: [
-      { name: 'SQLite Database', extensions: ['sqlite', 'db'] },
-      { name: 'JSON Backup', extensions: ['json'] },
-      { name: 'All Files', extensions: ['*'] }
-    ]
-  });
-
-  if (filePath) {
-    fs.writeFileSync(filePath, dataString, 'utf-8');
-    return { success: true, filePath };
-  }
-  return { success: false };
-});
-
-ipcMain.handle('import-db-file', async () => {
-  const win = windows.pdv || windows.gestao;
-  if (!win) return { success: false };
-  const { filePaths } = await dialog.showOpenDialog(win, {
-    title: 'Importar backup do Empório',
-    properties: ['openFile'],
-    filters: [
-      { name: 'Database & Backup', extensions: ['sqlite', 'db', 'json'] },
-      { name: 'All Files', extensions: ['*'] }
-    ]
-  });
-
-  if (filePaths && filePaths.length > 0) {
-    const content = fs.readFileSync(filePaths[0], 'utf-8');
-    return { success: true, content, filePath: filePaths[0] };
-  }
-  return { success: false };
-});
-
-ipcMain.handle('print-receipt', async (event, options = {}) => {
+ipcMain.handle('print-receipt', async (_event, options: unknown) => {
   const win = BrowserWindow.getFocusedWindow();
   if (!win) return { success: false };
+
+  const opts =
+    typeof options === 'object' && options !== null
+      ? (options as Record<string, unknown>)
+      : {};
+  const silent = opts.silent === true;
+  const printBackground = opts.printBackground !== false;
+  const deviceName = typeof opts.deviceName === 'string' ? opts.deviceName : '';
+
   return new Promise((resolve) => {
     win.webContents.print(
-      {
-        silent: options.silent || false,
-        printBackground: true,
-        deviceName: options.deviceName || '',
-      },
+      { silent, printBackground, deviceName },
       (success, failureReason) => {
         resolve({ success, failureReason });
       }

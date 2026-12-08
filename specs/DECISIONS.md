@@ -1,0 +1,100 @@
+# DECISIONS — Registro de decisões (append-only)
+
+> **Regra:** este arquivo é **append-only**. Cada decisão nova é adicionada no
+> final, com data, Spec e autor. Nunca edite nem remova entradas anteriores.
+> Mudança de contrato (tipos/schema/IPC) exige uma entrada nova aqui.
+
+---
+
+## 2026-12-08 — Spec 02 (core SQLite) — Agente: Spec 02
+
+### D-001 — Migration v2 aditiva (sem editar a v1)
+- **Decisão:** adicionar `migration v2` em `src/main/db/migrations.ts` com
+  `idempotency_keys (escopo, chave, entidade_id, criado_em)`,
+  `sale_item_batches (sale_item_id, batch_id, quantidade)`,
+  `sale_items.substituido` e `sale_returns.batch_id`.
+- **Motivo:** a migration v1 já foi aplicada em bancos reais; editar DDL
+  aplicado quebra a integridade.(spec 02 §5 — "nunca editar migration já aplicada")
+- **Impacto:** `user_version` final = 2.
+
+### D-002 — `withTransaction` reverte quando o callback devolve falha
+- **Decisão:** `withTransaction` faz `ROLLBACK` quando o callback retorna um
+  `Result` com `ok: false` (além do `ROLLBACK` em exceção). Transação aninhada
+  é proibida (`database.inTransaction` → erro).
+- **Motivo:** validações que falham no meio da operação não podem deixar
+  estado parcial (spec 02 §10 item 2 — rollback).
+
+### D-003 — IDs de domínio com `crypto.randomUUID()`
+- **Decisão:** produtos, lotes, vendas, itens, sessões de caixa, lançamentos
+  financeiros e movimentos de caixa usam `crypto.randomUUID()` (não
+  `Date.now()`).
+- **Motivo:** `Date.now()` pode colidir em operações rápidas; IDs de domínio
+  são expostos ao renderer (spec 02 §2).
+
+### D-004 — "Dia da loja" no horário local (UTC-3), não UTC
+- **Decisão:** numeração de venda (`V-YYYYMMDD-0001`) e dedupe diário de
+  alertas usam `src/lib/data-local.ts` (`hojeLocalISO`, `hojeLocalCompacto`,
+  `diasAte`, `ehDataISO`).
+- **Motivo:** perto da meia-noite UTC o "dia" da loja viraria antes da meia-noite
+  local, quebrando a sequência e o dedupe.
+
+### D-005 — FEFO: produtos sem lotes baixam do estoque materializado
+- **Decisão:** produto **sem** lotes (estoque inicial / UN) tem baixa direta no
+  `products.estoque_atual`. Produto **com** lotes exige baixa por lote; se a
+  soma dos lotes divergir do estoque materializado → `LOTE_INCONSISTENTE`;
+  se só houver saldo em lote vencido → `LOTE_VENCIDO`.
+- **Motivo:** spec 02 §7.2 (produto com lotes → obrigatório baixar por lote;
+  divergência nunca é corrigida silenciosamente) e §10 item 6 (lote vencido
+  bloqueia a venda).
+
+### D-006 — Devolução de estoque na ordem inversa da alocação
+- **Decisão:** o estorno devolve a quantidade ao lote consumido de forma
+  reversível (último lote alocado primeiro), usando `sale_item_batches`.
+  Nenhum lote pode ultrapassar `quantidade_inicial`.
+- **Motivo:** garante que o estoque por lote volte exatamente à alocação
+  original, sem inventar saldo em outro lote.
+
+### D-007 — Dinheiro: venda não exige caixa aberto; cancelamento exige
+- **Decisão:** `confirmarVenda`/`alterarVenda` em `DINHEIRO` funcionam sem
+  sessão de caixa aberta (o movimento `cash_movements` só é criado se houver
+  sessão `ABERTO`). Já `cancelarVenda`/`estornarItens` de uma venda em
+  `DINHEIRO` **sem** sessão aberta retornam `CAIXA_FECHADO` (sem efeitos).
+- **Motivo:** spec 02 §7.1 item 7 ("se forma DINHEIRO **e sessão aberta** →
+  `cash_movements`") e §10 item 8 ("sem sessão aberta → `CAIXA_FECHADO` apenas
+  para dinheiro").
+
+### D-008 — Alteração de venda mantém histórico
+- **Decisão:** os itens substituídos são mantidos com `sale_items.substituido = 1`
+  e `quantidade_estornada = quantidade`; os novos itens são inseridos com
+  `substituido = 0`. `listSaleItems` devolve só os itens atuais;
+  `listSaleItemsHistorico` devolve todos.
+- **Motivo:** spec 02 §7.1 ("mantém histórico") + integridade das chaves
+  estrangeiras de `sale_returns`.
+
+### D-009 — Backup real com `db.backup()` e retenção de 14
+- **Decisão:** `src/main/db/backup.ts` usa `db.backup(destino)` (API de backup
+  do SQLite), destino `userData/backups/emporio-YYYYMMDD-HHmmss.sqlite`,
+  retenção de 14 arquivos, backup automático no boot (um por dia).
+- **Motivo:** spec 02 §4 — nunca copiar o arquivo com `fs.copyFile` com WAL
+  ativo. Os handlers legados `export-db-file`/`import-db-file` (que gravavam
+  JSON com extensão `.sqlite`) foram removidos.
+
+### D-010 — Lint custom de transações (`npm run lint:transactions`)
+- **Decisão:** `scripts/lint-transactions.mjs` usa a AST do TypeScript para
+  garantir que nenhuma escrita (`stmt.run`/`stmt.exec`) fique fora de
+  `withTransaction` (helpers que recebem o handle `d`/`db` só valem se todas
+  as chamadas estiverem dentro de transação). Rodar em `npm run check`.
+- **Motivo:** spec 02 §11.3 (100% das escritas em `withTransaction`).
+
+### D-011 — Validação de payload explícita na fronteira IPC
+- **Decisão:** `src/main/ipc-validators.ts` valida todo payload `unknown`
+  (tipos, limites de string, inteiros, arrays ≤ 500, datas `YYYY-MM-DD`) e
+  lança `PayloadInvalidoError`, convertido em `Result` com code `VALIDACAO`.
+  Nenhum `as any` em código de produção.
+- **Motivo:** spec 02 §8 ("função `parseX(input): X` … sem `as` cego").
+
+### D-012 — Contrato IPC congelado em `src/ipc-contract.ts`
+- **Decisão:** o contrato passa a listar **todos** os canais implementados
+  (PDV + Gestão), com request/response tipados, e é a base para as Specs
+  03/04/05. `src/main/ipc.ts` registra os handlers com as mesmas chaves.
+- **Motivo:** spec 00 §4.2 — contratos congelados antes das frentes paralelas.

@@ -12,6 +12,8 @@
     "preview": "vite preview",
     "clean": "rm -rf dist release",
     "lint": "tsc --noEmit",
+    "lint:transactions": "node scripts/lint-transactions.mjs",
+    "check": "npm run lint && npm run lint:transactions && npm run test",
     "electron:dev": "electron .",
     "electron:build-main": "esbuild src/main/index.ts --bundle --platform=node --format=cjs --outfile=dist-electron/main.js --external:electron",
     "electron:build": "vite build && npm run electron:build-main && electron-builder",
