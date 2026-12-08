@@ -371,6 +371,11 @@ export interface ConfirmarVendaInput {
   clienteNome?: string;
   clienteTelefone?: string;
   descontoCentavos?: number;
+  /**
+   * Total exibido na tela do PDV. Divergência > 1 centavo → `VALIDACAO`
+   * (preço mudou entre a leitura do catálogo e a confirmação — Spec 03 §3).
+   */
+  totalEsperadoCentavos?: number;
   operador: string;
   caixaSessaoId?: string;
 }
@@ -391,6 +396,26 @@ interface ItemValidado {
  */
 function calcularTotal(tipoVenda: 'UN' | 'G', quantidade: number, precoCentavos: number): number {
   return tipoVenda === 'G' ? Math.round((quantidade * precoCentavos) / 1000) : quantidade * precoCentavos;
+}
+
+/**
+ * Compara o total recalculado pelo servidor com o total que o operador viu
+ * na tela. Tolerância de 1 centavo (arredondamento de granel).
+ *
+ * Retorna `undefined` quando está consistente (ou quando o renderer não
+ * informa o total esperado).
+ */
+function divergenciaTotal(
+  totalCalculado: number,
+  totalEsperado: number | undefined
+): Result<never> | undefined {
+  if (totalEsperado === undefined || totalEsperado === null) return undefined;
+  if (!Number.isFinite(totalEsperado)) return undefined;
+  if (Math.abs(totalCalculado - totalEsperado) <= 1) return undefined;
+  return fail(
+    'VALIDACAO',
+    'O preço mudou desde a tela. Atualize o carrinho e confirme de novo.'
+  );
 }
 
 export function confirmarVenda(input: ConfirmarVendaInput): Result<Sale> {
@@ -471,6 +496,9 @@ export function confirmarVenda(input: ConfirmarVendaInput): Result<Sale> {
       }
 
       const total = Math.max(0, subtotal - desconto);
+      const divergencia = divergenciaTotal(total, input.totalEsperadoCentavos);
+      if (divergencia) return divergencia;
+
       const recebido =
         input.formaPagamento === 'DINHEIRO'
           ? Math.trunc(input.recebidoCentavos ?? total)
@@ -631,6 +659,8 @@ export interface AlterarVendaInput {
   descontoCentavos?: number;
   clienteNome?: string;
   clienteTelefone?: string;
+  /** Total exibido na tela (mesma semântica de `ConfirmarVendaInput`). */
+  totalEsperadoCentavos?: number;
   operador: string;
 }
 
@@ -740,6 +770,9 @@ export function alterarVenda(input: AlterarVendaInput): Result<Sale> {
         return fail('VALIDACAO', 'Desconto maior que o subtotal');
       }
       const total = Math.max(0, subtotal - desconto);
+      const divergencia = divergenciaTotal(total, input.totalEsperadoCentavos);
+      if (divergencia) return divergencia;
+
       const recebido =
         input.formaPagamento === 'DINHEIRO' ? Math.trunc(input.recebidoCentavos ?? total) : total;
       if (input.formaPagamento === 'DINHEIRO' && recebido < total) {

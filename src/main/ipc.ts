@@ -11,6 +11,7 @@
 
 import { ipcMain } from 'electron';
 import type { CartItem } from '../types';
+import type { PDVItemVenda } from '../ipc-contract';
 import {
   confirmarVenda,
   alterarVenda,
@@ -106,22 +107,44 @@ async function executar(handler: HandlerFn, payload: unknown): Promise<unknown> 
 
 /* ── Parsers de payload ───────────────────────────────────────── */
 
-function parseCartItem(valor: unknown, indice: number): CartItem {
+/**
+ * Parser do item de venda enviado pelo renderer (Spec 03 §3).
+ *
+ * O renderer envia apenas `{productId, quantidade, tipoVenda}`: preço, custo
+ * e total NUNCA vêm do renderer. Este parser valida o formato; o preço é
+ * resolvido no servidor (catálogo), dentro da transação da venda.
+ */
+function parseItemVenda(valor: unknown, indice: number): PDVItemVenda {
   const obj = exigirObjeto(valor, `itens[${indice}]`);
   return {
     productId: textoObrigatorio(obj, 'productId', { max: 100 }),
-    productName: textoObrigatorio(obj, 'productName', { max: 200 }),
-    codigoBarras: textoOpcional(obj, 'codigoBarras', { max: 100 }),
-    tipoVenda: enumObrigatorio(obj, 'tipoVenda', TIPOS_VENDA),
     quantidade: inteiroObrigatorio(obj, 'quantidade', { min: 1 }),
-    precoCentavos: inteiroObrigatorio(obj, 'precoCentavos', { min: 0 }),
-    custoCentavos: inteiroObrigatorio(obj, 'custoCentavos', { min: 0 }),
-    totalCentavos: inteiroObrigatorio(obj, 'totalCentavos', { min: 0 }),
+    tipoVenda: enumObrigatorio(obj, 'tipoVenda', TIPOS_VENDA),
+  };
+}
+
+/**
+ * Converte o item mínimo em `CartItem` para o serviço do core.
+ *
+ * Os valores de preço são preenchidos com o **catálogo do servidor** (nunca
+ * com o que o renderer enviou) e o serviço recalcula o total de qualquer
+ * forma — a duplicidade é proposital: a única fonte de verdade é o servidor.
+ */
+function paraCartItemDoServico(item: PDVItemVenda): CartItem {
+  const produto = getProductById(item.productId);
+  return {
+    productId: item.productId,
+    productName: produto?.nome ?? '',
+    tipoVenda: item.tipoVenda,
+    quantidade: item.quantidade,
+    precoCentavos: produto?.precoVendaCentavos ?? 0,
+    custoCentavos: produto?.custoCentavos ?? 0,
+    totalCentavos: 0,
   };
 }
 
 function parseItensVenda(obj: Objeto): CartItem[] {
-  return arrayObrigatorio(obj, 'itens', parseCartItem, 500);
+  return arrayObrigatorio(obj, 'itens', parseItemVenda, 500).map(paraCartItemDoServico);
 }
 
 function parseProduto(obj: Objeto): SaveProductInput {
@@ -173,6 +196,7 @@ export function registerIpcHandlers(): void {
         clienteNome: textoOpcional(obj, 'clienteNome', { max: 200 }),
         clienteTelefone: textoOpcional(obj, 'clienteTelefone', { max: 40 }),
         descontoCentavos: inteiroOpcional(obj, 'descontoCentavos', { min: 0 }),
+        totalEsperadoCentavos: inteiroOpcional(obj, 'totalEsperadoCentavos', { min: 0 }),
         operador: textoObrigatorio(obj, 'operador', { max: 100 }),
       });
       if (resultado.ok) {
@@ -190,6 +214,7 @@ export function registerIpcHandlers(): void {
         formaPagamento: enumObrigatorio(obj, 'formaPagamento', FORMAS_PAGAMENTO),
         recebidoCentavos: inteiroOpcional(obj, 'recebidoCentavos', { min: 0 }),
         descontoCentavos: inteiroOpcional(obj, 'descontoCentavos', { min: 0 }),
+        totalEsperadoCentavos: inteiroOpcional(obj, 'totalEsperadoCentavos', { min: 0 }),
         clienteNome: textoOpcional(obj, 'clienteNome', { max: 200 }),
         clienteTelefone: textoOpcional(obj, 'clienteTelefone', { max: 40 }),
         operador: textoObrigatorio(obj, 'operador', { max: 100 }),
@@ -302,6 +327,12 @@ export function registerIpcHandlers(): void {
     'pdv:resumoFinanceiro': () => ok(getResumoFinanceiro()),
     'pdv:proximasMovimentacoes': () => ok(listProximasMovimentacoes(7)),
     'pdv:sessoesCaixa': () => ok(listSessoes()),
+
+    'pdv:lotes:produto': (payload: unknown) => {
+      const obj = exigirObjeto(payload, 'lotes:produto');
+      const productId = textoObrigatorio(obj, 'productId', { max: 100 });
+      return ok(listBatchesForProduct(productId));
+    },
 
     // ── Gestão ──
     'gestao:produtos:listar': () => ok(listProducts()),
@@ -547,6 +578,7 @@ export const IPC_CHANNELS: readonly string[] = [
   'pdv:abrirCaixa',
   'pdv:fecharCaixa',
   'pdv:movimentoCaixa',
+  'pdv:lotes:produto',
   'gestao:produtos:listar',
   'gestao:produtos:salvar',
   'gestao:produtos:desativar',

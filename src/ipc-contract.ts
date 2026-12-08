@@ -12,7 +12,6 @@ import type {
   Product,
   Sale,
   SaleItem,
-  CartItem,
   Expense,
   CashSession,
   WhatsAppOutboxItem,
@@ -43,6 +42,7 @@ export const IPC_PDV = {
   resumoFinanceiro: 'pdv:resumoFinanceiro',
   proximasMovimentacoes: 'pdv:proximasMovimentacoes',
   sessoesCaixa: 'pdv:sessoesCaixa',
+  lotesProduto: 'pdv:lotes:produto',
 } as const;
 
 /* ── Canais da Gestão ─────────────────────────────────────────── */
@@ -146,26 +146,47 @@ export interface PDVBuscarProdutoReq {
   limite?: number;
 }
 
+/**
+ * Item de venda no payload do renderer (Spec 03 §3).
+ *
+ * O renderer envia **apenas** o que o operador digitou: produto, quantidade e
+ * tipo. Preço, custo e total são SEMPRE recalculados no servidor a partir do
+ * catálogo — o renderer não tem poder de influencear no valor cobrado.
+ */
+export interface PDVItemVenda {
+  productId: string;
+  /** UN: unidades inteiras · G: gramas inteiras */
+  quantidade: number;
+  tipoVenda: TipoVenda;
+}
+
 export interface PDVConfirmarVendaReq {
   idempotencyKey: string;
-  itens: CartItem[];
+  itens: PDVItemVenda[];
   formaPagamento: FormaPagamento;
   recebidoCentavos?: number;
   clienteNome?: string;
   clienteTelefone?: string;
   descontoCentavos?: number;
+  /**
+   * Total que o operador viu na tela. Se o servidor recalcular um valor
+   * diferente em mais de 1 centavo, a venda é recusada com `VALIDACAO`
+   * (proteção contra preço velho em cache — Spec 03 §3).
+   */
+  totalEsperadoCentavos?: number;
   operador: string;
 }
 
 export interface PDVAlterarVendaReq {
   saleId: string;
   idempotencyKey: string;
-  itens: CartItem[];
+  itens: PDVItemVenda[];
   formaPagamento: FormaPagamento;
   recebidoCentavos?: number;
   descontoCentavos?: number;
   clienteNome?: string;
   clienteTelefone?: string;
+  totalEsperadoCentavos?: number;
   operador: string;
 }
 
@@ -261,6 +282,7 @@ export type IPCHandlers = {
   [IPC_PDV.resumoFinanceiro]: () => Promise<Result<ResumoFinanceiro>>;
   [IPC_PDV.proximasMovimentacoes]: () => Promise<Result<Expense[]>>;
   [IPC_PDV.sessoesCaixa]: () => Promise<Result<CashSession[]>>;
+  [IPC_PDV.lotesProduto]: (req: { productId: string }) => Promise<Result<ProductBatch[]>>;
 
   [IPC_GESTAO.produtosListar]: () => Promise<Result<Product[]>>;
   [IPC_GESTAO.produtosSalvar]: (req: { product: SalvarProdutoReq; ator: string }) => Promise<
