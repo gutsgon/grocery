@@ -1,25 +1,27 @@
 {
-  "name": "grocery-pos-desktop",
+  "name": "emporio-desktop",
   "private": true,
   "version": "1.0.0",
-  "description": "Grocery POS & Inventory Management Software",
-  "author": "Your Name or Organization",
+  "description": "Empório de Produtos Naturais — PDV e Gestão local-first (PT-BR / BRL)",
+  "author": "Emporio Dev",
   "main": "electron/main.js",
   "type": "module",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js release",
+    "clean": "rm -rf dist release",
     "lint": "tsc --noEmit",
     "electron:dev": "electron .",
     "electron:build": "vite build && electron-builder",
-    "electron:pack": "electron-builder --dir"
+    "electron:pack": "electron-builder --dir",
+    "test": "vitest run",
+    "test:e2e": "playwright test"
   },
   "build": {
-    "appId": "com.localbusiness.grocerypos",
-    "productName": "Grocery POS & Inventory Software",
-    "copyright": "Copyright © 2026 Your Name or Organization",
+    "appId": "br.com.emporio.app",
+    "productName": "Emporio",
+    "copyright": "Copyright © 2026 Emporio",
     "directories": {
       "output": "release"
     },
@@ -30,6 +32,9 @@
     "extraMetadata": {
       "main": "electron/main.js"
     },
+    "asarUnpack": [
+      "node_modules/better-sqlite3/**"
+    ],
     "win": {
       "target": [
         {
@@ -46,33 +51,22 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Grocery POS & Inventory Software",
-      "uninstallDisplayName": "Grocery POS & Inventory Software"
+      "shortcutName": "Emporio",
+      "uninstallDisplayName": "Emporio"
     }
   },
   "dependencies": {
-    "@google/genai": "^2.4.0",
     "@tailwindcss/vite": "^4.1.14",
-    "@types/qrcode": "^1.5.6",
     "@vitejs/plugin-react": "^5.0.4",
-    "@zxing/browser": "^0.2.1",
-    "@zxing/library": "^0.23.0",
-    "dotenv": "^17.2.3",
-    "express": "^4.21.2",
-    "html5-qrcode": "^2.3.8",
-    "jsbarcode": "^3.12.3",
     "jspdf": "^4.2.1",
     "lucide-react": "^0.546.0",
-    "motion": "^12.23.24",
-    "qrcode": "^1.5.4",
     "react": "^19.0.1",
-    "react-dom": "^19.0.1",
-    "vite": "^6.2.3"
+    "react-dom": "^19.0.1"
   },
   "devDependencies": {
-    "@types/express": "^4.17.21",
-    "@types/jsbarcode": "^3.11.4",
     "@types/node": "^22.14.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
     "electron": "^43.2.0",
     "electron-builder": "^26.15.3",
