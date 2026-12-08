@@ -2,7 +2,10 @@
  * Empório — Electron Entry Point.
  *
  * Em desenvolvimento: compila o main process (esbuild) e executa.
- * Em produção: requer dist-electron/main.js (gerado pelo build).
+ * Em produção: requer dist-electron/main.cjs (gerado pelo build).
+ *
+ * CommonScript (`.cjs`): o `package.json` do projeto declara `"type": "module"`,
+ * então arquivos `.js` seriam tratados como ESM — e `require` não existe lá.
  *
  * Segurança: contextIsolation, nodeIntegration=false, sandbox, webSecurity=true
  * (configurados em src/main/index.ts).
@@ -15,9 +18,7 @@ let mainProcess = null;
 
 function iniciarMainProcess() {
   const isDev = process.env.NODE_ENV === 'development';
-  const mainPath = isDev
-    ? path.join(__dirname, '..', 'dist-electron', 'main.js')
-    : path.join(__dirname, '..', 'dist-electron', 'main.js');
+  const mainPath = path.join(__dirname, '..', 'dist-electron', 'main.cjs');
 
   // Em dev, tentar compilar se não existir
   if (isDev) {

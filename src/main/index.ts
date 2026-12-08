@@ -1,7 +1,7 @@
 /**
  * Empório — Main Process (Electron).
  * Entry point do processo principal: inicializa SQLite, registra IPC, cria janelas.
- * Compilado para dist-electron/main.js antes de rodar em produção.
+ * Compilado para dist-electron/main.cjs antes de rodar em produção.
  */
 
 import { app, BrowserWindow, ipcMain } from 'electron';
@@ -41,7 +41,7 @@ function createWindow(type: WindowType = 'pdv'): BrowserWindow {
     icon: hasIcon ? iconPath : undefined,
     show: false,
     webPreferences: {
-      preload: path.join(__dirname, '../../electron/preload.js'),
+      preload: path.join(__dirname, '..', 'electron', 'preload.cjs'),
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
@@ -55,7 +55,8 @@ function createWindow(type: WindowType = 'pdv'): BrowserWindow {
   if (isDev) {
     win.loadURL(`http://localhost:3000?window=${type}`);
   } else {
-    const indexPath = path.join(__dirname, '../../../dist/index.html');
+    // `__dirname` = <app>/dist-electron → renderer em <app>/dist (empacotado ou não)
+    const indexPath = path.join(__dirname, '..', 'dist', 'index.html');
     win.loadFile(indexPath, { query: { window: type } });
   }
 

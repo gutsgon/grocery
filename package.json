@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "description": "Empório de Produtos Naturais — PDV e Gestão local-first (PT-BR / BRL)",
   "author": "Emporio Dev",
-  "main": "electron/main.js",
+  "main": "electron/main.cjs",
   "type": "module",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
@@ -15,11 +15,11 @@
     "lint:transactions": "node scripts/lint-transactions.mjs",
     "check": "npm run lint && npm run lint:transactions && npm run test",
     "electron:dev": "electron .",
-    "electron:build-main": "esbuild src/main/index.ts --bundle --platform=node --format=cjs --outfile=dist-electron/main.js --external:electron",
+    "electron:build-main": "esbuild src/main/index.ts --bundle --platform=node --format=cjs --outfile=dist-electron/main.cjs --external:electron --external:better-sqlite3",
     "electron:build": "vite build && npm run electron:build-main && electron-builder",
     "electron:pack": "electron-builder --dir",
     "test": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "npm run build && npm run electron:build-main && playwright test"
   },
   "build": {
     "appId": "br.com.emporio.app",
@@ -34,7 +34,7 @@
       "electron/**/*"
     ],
     "extraMetadata": {
-      "main": "electron/main.js"
+      "main": "electron/main.cjs"
     },
     "asarUnpack": [
       "node_modules/better-sqlite3/**"
@@ -69,6 +69,7 @@
     "react-dom": "^19.0.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.3",

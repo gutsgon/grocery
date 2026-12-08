@@ -98,3 +98,54 @@
   (PDV + Gestão), com request/response tipados, e é a base para as Specs
   03/04/05. `src/main/ipc.ts` registra os handlers com as mesmas chaves.
 - **Motivo:** spec 00 §4.2 — contratos congelados antes das frentes paralelas.
+
+---
+
+## 2026-12-08 — Spec 03 (PDV granel/alterar/estornar) — Agente: Spec 03
+
+### D-013 — Renderer envia só `{productId, quantidade, tipoVenda}` na venda
+- **Decisão:** `PDVConfirmarVendaReq.itens` e `PDVAlterarVendaReq.itens` passam a
+  usar o tipo `PDVItemVenda` (`productId`, `quantidade`, `tipoVenda`) — o
+  renderer **não** envia preço, custo nem total. A camada IPC resolve o
+  produto no catálogo e o serviço do core recalcula tudo (D-005/D-007 mantidas).
+  O request ganha o campo opcional `totalEsperadoCentavos`: se o valor
+  recalculado pelo servidor diferir em mais de 1 centavo, a operação é recusada
+  com `VALIDACAO`.
+- **Motivo:** spec 03 §3 ("servidor recalcula tudo; renderer só envia
+  `{productId, quantidade, tipo}`" e "divergência > 1 centavo → `VALIDACAO`").
+  Toleração de 1 centavo absorve o arredondamento de granel.
+- **Impacto:** muda o contrato IPC de `confirmarVenda`/`alterarVenda` (itens).
+  Specs 04/05 devem consumir `PDVItemVenda`.
+
+### D-014 — Chave de idempotência derivada da assinatura do carrinho
+- **Decisão:** a chave de idempotência da tentativa é gerada sob demanda a
+  partir da assinatura do carrinho (`productId:tipo:quantidade` de cada linha +
+  id da venda em edição). Enquanto o carrinho não muda, a chave é a mesma:
+  F2 repetido/duplo clique devolve a **mesma** venda (replay no servidor);
+  corrigir o carrinho gera uma chave nova (nova tentativa = nova venda).
+- **Motivo:** spec 03 §6 caso 2 ("idempotência visível na UI: botão desabilita
+  e key é reutilizada").
+
+### D-015 — Atalhos globais funcionam com foco em campo de texto
+- **Decisão:** com o foco no campo de busca, `F2`/`F4`/`F9`/`F3`/`Ctrl+G`
+  continuam ativos; apenas `+`/`−` são bloqueados (digitariam caracteres no
+  campo). Com modal aberto, só `Esc` age. Radios/checkboxes **não** são
+  considerados "campo de texto".
+- **Motivo:** spec 03 §4 e §6 caso 7 — o fluxo só de teclado exige F2
+  confirmando logo após digitar o produto (o foco volta à busca por padrão).
+
+### D-016 — Entrada Electron em CommonScript (`.cjs`)
+- **Decisão:** `electron/main.js` → `electron/main.cjs` e
+  `electron/preload.js` → `electron/preload.cjs`; o bundle do main passa a
+  `dist-electron/main.cjs` e `better-sqlite3` fica **external** no esbuild
+  (módulo nativo nunca é empacotado).
+- **Motivo:** o `package.json` declara `"type": "module"`, então arquivos `.js`
+  eram carregados como ESM e o `require` do main/preload quebrava — o app não
+  subia. Preload com `sandbox: true` é sempre CommonJS no Electron.
+
+### D-017 — `setComponent` recebe função (lazy initializer) no shell do renderer
+- **Decisão:** em `src/main.tsx`, o shell da janela usa
+  `setComponent(() => mod.AppGestao ?? mod.AppPDV ?? null)`.
+- **Motivo:** um componente React é uma função; passada direto ao setter, o
+  React a tratava como inicializador lazy do estado e a chamava fora do ciclo
+  de render (hooks inválidos — erro React #311, tela em branco).

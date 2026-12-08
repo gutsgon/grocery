@@ -21,7 +21,10 @@ function Shell() {
           ? './windows/gestao/AppGestao'
           : './windows/pdv/AppPDV'
       )) as WindowModule;
-      setComponent(mod.AppGestao ?? mod.AppPDV ?? null);
+      // Envolve em arrow function: um componente é uma FUNÇÃO e, passada
+      // direto ao setter, o React a trataria como inicializador lazy do
+      // estado (e a chamaria fora do ciclo de render → hooks inválidos).
+      setComponent(() => mod.AppGestao ?? mod.AppPDV ?? null);
     };
     load();
   }, [windowType]);

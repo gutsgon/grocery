@@ -1,61 +1,766 @@
 /**
- * Empório — Janela Caixa (PDV).
- * Abre direto na venda rápida. Sem navegação administrativa.
- * Fonte grande, alto contraste, poucos cliques.
+ * Empório — Janela Caixa (PDV) — Spec 03.
+ *
+ * Fluxo: bipar/digitar → escolher UN ou pesar G → conferir total → confirmar
+ * (F2). Também: alterar venda (F4), cancelar/estornar (F9) e abrir a Gestão
+ * (Ctrl+G). Toda escrita passa pelo IPC transacional do core (Spec 02).
  */
 
 import React from 'react';
-import { ShoppingBag, AlertTriangle, Clock, Layout } from 'lucide-react';
-import { formatDateTimeBR } from '../../lib/format';
+import { AlertTriangle } from 'lucide-react';
+import type {
+  AlertaResumo,
+  CashSession,
+  Product,
+  Sale,
+  SaleItem,
+  ShopSettings,
+} from '../../types';
+import { ipcPdv, ipcGestao, abrirJanelaGestao, imprimirCupom, ouvirDataChanged } from '../../lib/ipc-client';
+import { mensagemErro, tituloErro } from '../../lib/erros';
+import { criarHandlerAtalhos } from '../../lib/atalhos';
+import { Banner } from '../../components/ui/Banner';
+import { ToastArea, type ToastItem } from '../../components/ui/Toast';
+import { CabecalhoPDV } from './components/CabecalhoPDV';
+import { BarraBusca } from './components/BarraBusca';
+import { GradeProdutos } from './components/GradeProdutos';
+import { PainelCarrinho, type FormaPagamentoPDV } from './components/PainelCarrinho';
+import { ModalGramas } from './components/ModalGramas';
+import { ModalCupom } from './components/ModalCupom';
+import { ModalAlterar } from './components/ModalAlterar';
+import { ModalEstorno, type ItemEstornoSelecionado } from './components/ModalEstorno';
+import { ModalAbrirCaixa } from './components/ModalAbrirCaixa';
+import {
+  adicionarItem,
+  assinaturaCarrinho,
+  carrinhoComPrecosAtuais,
+  definirQuantidade,
+  itemDeProduto,
+  novaChaveIdempotencia,
+  paraItemVenda,
+  removerItem,
+  subtotalCarrinho,
+  totalComDesconto,
+  type ItemCarrinho,
+} from './carrinho';
 
-interface AppPDVProps {}
+type ModalAberto =
+  | 'nenhum'
+  | 'gramas'
+  | 'cupom'
+  | 'alterar'
+  | 'estorno'
+  | 'caixa';
 
-export const AppPDV: React.FC<AppPDVProps> = () => {
+interface BannerErro {
+  titulo: string;
+  mensagem: string;
+}
+
+interface EstadoGramas {
+  produto: Product;
+  indice?: number;
+}
+
+const OPERADOR_PADRAO = 'Atendente';
+
+export const AppPDV: React.FC = () => {
+  // ── Dados ──
+  const [produtos, setProdutos] = React.useState<Product[]>([]);
+  const [validadeLote, setValidadeLote] = React.useState<Record<string, string>>({});
+  const [alertas, setAlertas] = React.useState<AlertaResumo>({
+    estoqueBaixo: 0,
+    validadeProxima: 0,
+    total: 0,
+  });
+  const [sessao, setSessao] = React.useState<CashSession | undefined>(undefined);
+  const [config, setConfig] = React.useState<ShopSettings | undefined>(undefined);
+  const [relogio, setRelogio] = React.useState(() => new Date().toLocaleTimeString('pt-BR'));
+
+  // ── Carrinho ──
+  const [carrinho, setCarrinho] = React.useState<ItemCarrinho[]>([]);
+  const [indiceSelecionado, setIndiceSelecionado] = React.useState<number | null>(null);
+  const [formaPagamento, setFormaPagamento] = React.useState<FormaPagamentoPDV>('DINHEIRO');
+  const [descontoCentavos, setDescontoCentavos] = React.useState(0);
+  const [recebidoCentavos, setRecebidoCentavos] = React.useState(0);
+  const [clienteNome, setClienteNome] = React.useState('');
+  const [clienteTelefone, setClienteTelefone] = React.useState('');
+
+  // ── Modais / venda ──
+  const [modal, setModal] = React.useState<ModalAberto>('nenhum');
+  const [estadoGramas, setEstadoGramas] = React.useState<EstadoGramas | null>(null);
+  const [vendaEmEdicao, setVendaEmEdicao] = React.useState<Sale | null>(null);
+  const [ultimaVenda, setUltimaVenda] = React.useState<Sale | null>(null);
+  const [itensUltimaVenda, setItensUltimaVenda] = React.useState<SaleItem[]>([]);
+  const [vendasRecentes, setVendasRecentes] = React.useState<Sale[]>([]);
+  const [vendaEstorno, setVendaEstorno] = React.useState<Sale | null>(null);
+  const [itensEstorno, setItensEstorno] = React.useState<SaleItem[]>([]);
+  const [carregando, setCarregando] = React.useState(false);
+
+  // ── Mensagens ──
+  const [banner, setBanner] = React.useState<BannerErro | null>(null);
+  const [toasts, setToasts] = React.useState<ToastItem[]>([]);
+  const [enviando, setEnviando] = React.useState(false);
+
+  const [busca, setBusca] = React.useState('');
+  const [sugestoes, setSugestoes] = React.useState<Product[]>([]);
+  /** Termo para o qual as sugestões atuais foram carregadas (freshness). */
+  const [termoSugestoes, setTermoSugestoes] = React.useState('');
+
+  const refBusca = React.useRef<HTMLInputElement | null>(null);
+
+  /**
+   * Chave de idempotência da tentativa atual.
+   *
+   * A chave muda quando o carrinho muda (nova tentativa = nova venda) e
+   * permanece a mesma quando o operador aperta F2 / clica duas vezes: assim o
+   * servidor devolve a MESMA venda (replay) em vez de duplicar.
+   */
+  const chaveRef = React.useRef<{ assinatura: string; chave: string }>({
+    assinatura: '',
+    chave: novaChaveIdempotencia(),
+  });
+
+  function chaveDaTentativa(): string {
+    const assinatura = `${assinaturaCarrinho(carrinho)}|${vendaEmEdicao?.id ?? ''}`;
+    if (chaveRef.current.assinatura !== assinatura) {
+      chaveRef.current = { assinatura, chave: novaChaveIdempotencia() };
+    }
+    return chaveRef.current.chave;
+  }
+
+  /* ── Carga de dados ─────────────────────────────────────────── */
+
+  const mostrarToast = React.useCallback((texto: string, tipo: ToastItem['tipo'] = 'sucesso') => {
+    const id = Date.now() + Math.floor(Math.random() * 1000);
+    setToasts((atuais) => [...atuais, { id, texto, tipo }]);
+    window.setTimeout(() => {
+      setToasts((atuais) => atuais.filter((t) => t.id !== id));
+    }, 6000);
+  }, []);
+
+  const mostrarErro = React.useCallback((error: { code: string; message: string; details?: unknown }) => {
+    setBanner({
+      titulo: tituloErro(error as never),
+      mensagem: mensagemErro(error as never),
+    });
+  }, []);
+
+  const carregarProdutos = React.useCallback(async () => {
+    const resultado = await ipcPdv.produtosAtivos();
+    if (!resultado.ok) return;
+    setProdutos(resultado.data);
+
+    // Validade do lote mais próximo (somente leitura, para exibir no card)
+    const proximos = resultado.data.slice(0, 24);
+    const pares = await Promise.all(
+      proximos.map(async (produto) => {
+        const lotes = await ipcPdv.lotesProduto({ productId: produto.id });
+        if (!lotes.ok) return null;
+        const valido = lotes.data.find((lote) => lote.quantidadeAtual > 0 && lote.validade);
+        return valido?.validade
+          ? ([produto.id, valido.validade] as const)
+          : null;
+      })
+    );
+    const mapa: Record<string, string> = {};
+    for (const par of pares) {
+      if (par) mapa[par[0]] = par[1];
+    }
+    setValidadeLote(mapa);
+  }, []);
+
+  const carregarCabecalho = React.useCallback(async () => {
+    const [sessaoResultado, alertasResultado, configResultado] = await Promise.all([
+      ipcPdv.sessaoAtual(),
+      ipcPdv.alertasResumo(),
+      ipcGestao.configLer(),
+    ]);
+    if (sessaoResultado.ok) setSessao(sessaoResultado.data);
+    if (alertasResultado.ok) setAlertas(alertasResultado.data);
+    if (configResultado.ok) setConfig(configResultado.data);
+  }, []);
+
+  React.useEffect(() => {
+    void carregarProdutos();
+    void carregarCabecalho();
+  }, [carregarProdutos, carregarCabecalho]);
+
+  React.useEffect(() => {
+    const intervalo = window.setInterval(() => {
+      setRelogio(new Date().toLocaleTimeString('pt-BR'));
+    }, 1000);
+    return () => window.clearInterval(intervalo);
+  }, []);
+
+  React.useEffect(() => {
+    return ouvirDataChanged((entities) => {
+      if (entities.includes('produtos') || entities.includes('estoque') || entities.includes('lotes')) {
+        void carregarProdutos();
+      }
+      if (entities.includes('caixa')) void carregarCabecalho();
+      if (entities.includes('alertas') || entities.includes('outbox')) {
+        void ipcPdv.alertasResumo().then((r) => {
+          if (r.ok) setAlertas(r.data);
+        });
+      }
+    });
+  }, [carregarProdutos, carregarCabecalho]);
+
+  /* ── Atalhos ────────────────────────────────────────────────── */
+
+  const modalAberto = modal !== 'nenhum';
+
+  const focarBusca = React.useCallback(() => {
+    refBusca.current?.focus();
+    refBusca.current?.select();
+  }, []);
+
+  React.useEffect(() => {
+    const handler = criarHandlerAtalhos({
+      modalAberto,
+      onConfirmar: () => void confirmarVenda(),
+      onAlterar: () => abrirModalAlterar(),
+      onEstornar: () => abrirModalEstorno(),
+      onFocarBusca: focarBusca,
+      onAbrirGestao: () => void abrirJanelaGestao(),
+      onFecharModal: () => setModal('nenhum'),
+      onAumentarLinha: () => ajustarLinhaSelecionada(1),
+      onDiminuirLinha: () => ajustarLinhaSelecionada(-1),
+    });
+
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  });
+
+  /* ── Carrinho ───────────────────────────────────────────────── */
+
+  function ajustarLinhaSelecionada(delta: number) {
+    if (indiceSelecionado === null) return;
+    const item = carrinho[indiceSelecionado];
+    if (!item) return;
+    const passo = item.tipoVenda === 'G' ? 100 : 1;
+    setCarrinho((atual) => definirQuantidade(atual, indiceSelecionado, item.quantidade + delta * passo));
+  }
+
+  function adicionarProduto(produto: Product) {
+    if (produto.estoqueAtual <= 0) {
+      setBanner({
+        titulo: 'Sem estoque',
+        mensagem: `${produto.nome} está sem estoque no momento.`,
+      });
+      return;
+    }
+    if (produto.tipoVenda === 'G') {
+      setEstadoGramas({ produto });
+      setModal('gramas');
+      return;
+    }
+    setCarrinho((atual) => adicionarItem(atual, produto, 1));
+    setBusca('');
+    setSugestoes([]);
+    focarBusca();
+  }
+
+  function confirmarGramas(gramas: number) {
+    if (!estadoGramas) return;
+    const { produto, indice } = estadoGramas;
+    setCarrinho((atual) => {
+      if (indice !== undefined) {
+        return definirQuantidade(atual, indice, gramas);
+      }
+      return adicionarItem(atual, produto, gramas);
+    });
+    setEstadoGramas(null);
+    setModal('nenhum');
+    focarBusca();
+  }
+
+  /* ── Busca ──────────────────────────────────────────────────── */
+
+  /**
+   * Busca as sugestões enquanto o operador digita (com atraso).
+   *
+   * Assim, um Enter já escolhe o item destacado — inclusive o código de barras
+   * digitado por USB wedge.
+   */
+  React.useEffect(() => {
+    const termo = busca.trim();
+    if (termo.length < 2) {
+      setSugestoes([]);
+      setTermoSugestoes('');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void ipcPdv.buscarProduto({ q: termo, limite: 8 }).then((resultado) => {
+        if (!resultado.ok) return;
+        setSugestoes(resultado.data.slice(0, 8));
+        setTermoSugestoes(termo);
+      });
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [busca]);
+
+  async function aoBuscar(termo: string) {
+    const limpo = termo.trim();
+    if (limpo.length < 2) {
+      setSugestoes([]);
+      setTermoSugestoes('');
+      return;
+    }
+
+    const resultado = await ipcPdv.buscarProduto({ q: limpo, limite: 8 });
+    if (!resultado.ok) {
+      mostrarErro(resultado.error);
+      return;
+    }
+
+    const encontrados = resultado.data;
+    const exato = encontrados.find(
+      (produto) => produto.codigoBarras && produto.codigoBarras === limpo
+    );
+
+    if (exato) {
+      adicionarProduto(exato);
+      setBusca('');
+      setSugestoes([]);
+      setTermoSugestoes('');
+      return;
+    }
+
+    setSugestoes(encontrados.slice(0, 8));
+    setTermoSugestoes(limpo);
+    if (encontrados.length === 0) {
+      setBanner({
+        titulo: 'Produto não encontrado',
+        mensagem: `Nenhum produto para "${limpo}". Confira o código ou o nome.`,
+      });
+    }
+  }
+
+  /* ── Venda ──────────────────────────────────────────────────── */
+
+  async function confirmarVenda() {
+    if (carrinho.length === 0 || enviando) return;
+
+    if (formaPagamento === 'FIADO' && !clienteNome.trim()) {
+      setBanner({
+        titulo: 'Cliente obrigatório',
+        mensagem: 'Informe o nome do cliente para registrar venda fiada.',
+      });
+      return;
+    }
+
+    if (formaPagamento === 'DINHEIRO' && !sessao) {
+      setBanner({
+        titulo: 'Caixa fechado',
+        mensagem: 'Abra o caixa para registrar venda em dinheiro.',
+      });
+      setModal('caixa');
+      return;
+    }
+
+    setEnviando(true);
+    try {
+      // "Recebido" vazio = o servidor assume o total da venda (sem troco).
+      const recebido =
+        formaPagamento === 'DINHEIRO' && recebidoCentavos > 0 ? recebidoCentavos : undefined;
+
+      if (vendaEmEdicao) {
+        const resultado = await ipcPdv.alterarVenda({
+          saleId: vendaEmEdicao.id,
+          idempotencyKey: chaveDaTentativa(),
+          itens: carrinho.map(paraItemVenda),
+          formaPagamento,
+          recebidoCentavos: recebido,
+          descontoCentavos,
+          totalEsperadoCentavos: totalCentavos,
+          clienteNome: clienteNome.trim() || undefined,
+          clienteTelefone: clienteTelefone.trim() || undefined,
+          operador: OPERADOR_PADRAO,
+        });
+
+        if (!resultado.ok) {
+          mostrarErro(resultado.error);
+          return;
+        }
+
+        setVendaEmEdicao(null);
+        setCarrinho([]);
+        setModal('nenhum');
+        setDescontoCentavos(0);
+        setRecebidoCentavos(0);
+        setClienteNome('');
+        setClienteTelefone('');
+        mostrarToast(`Venda ${resultado.data.numero} alterada.`);
+        await recarregarTudo();
+        focarBusca();
+        return;
+      }
+
+      const resultado = await ipcPdv.confirmarVenda({
+        idempotencyKey: chaveDaTentativa(),
+        itens: carrinho.map(paraItemVenda),
+        formaPagamento,
+        recebidoCentavos: recebido,
+        descontoCentavos,
+        totalEsperadoCentavos: totalCentavos,
+        clienteNome: clienteNome.trim() || undefined,
+        clienteTelefone: clienteTelefone.trim() || undefined,
+        operador: OPERADOR_PADRAO,
+      });
+
+      if (!resultado.ok) {
+        mostrarErro(resultado.error);
+        return;
+      }
+
+      const venda = resultado.data;
+      const itens = await ipcPdv.buscarVenda({ id: venda.id });
+      setUltimaVenda(venda);
+      setItensUltimaVenda(itens.ok ? itens.data.itens : []);
+      setCarrinho([]);
+      setIndiceSelecionado(null);
+      setDescontoCentavos(0);
+      setRecebidoCentavos(0);
+      setClienteNome('');
+      setClienteTelefone('');
+      setModal('cupom');
+      mostrarToast(`Venda ${venda.numero} confirmada.`);
+      await recarregarTudo();
+    } finally {
+      setEnviando(false);
+    }
+  }
+
+  async function recarregarTudo() {
+    await Promise.all([carregarProdutos(), carregarCabecalho()]);
+  }
+
+  /* ── Alterar / estornar ─────────────────────────────────────── */
+
+  async function abrirModalAlterar() {
+    setModal('alterar');
+    setCarregando(true);
+    const resultado = await ipcPdv.ultimasVendas({ limite: 20 });
+    setCarregando(false);
+    if (resultado.ok) setVendasRecentes(resultado.data);
+  }
+
+  async function carregarVendaParaAlterar(venda: Sale) {
+    const resultado = await ipcPdv.buscarVenda({ id: venda.id });
+    if (!resultado.ok) {
+      mostrarErro(resultado.error);
+      return;
+    }
+    if (resultado.data.venda.status !== 'CONFIRMADA') {
+      setBanner({
+        titulo: 'Venda não alterável',
+        mensagem: `A venda ${venda.numero} está ${resultado.data.venda.status === 'CANCELADA' ? 'cancelada' : 'com estorno parcial'} e não pode ser alterada.`,
+      });
+      return;
+    }
+
+    setVendaEmEdicao(resultado.data.venda);
+    setCarrinho(carrinhoComPrecosAtuais(resultado.data.itens, produtos));
+    setDescontoCentavos(resultado.data.venda.descontoCentavos);
+    setRecebidoCentavos(resultado.data.venda.recebidoCentavos);
+    setFormaPagamento(resultado.data.venda.formaPagamento);
+    setIndiceSelecionado(null);
+    setModal('nenhum');
+    focarBusca();
+  }
+
+  async function buscarVendaPorNumero(numero: string, destino: 'alterar' | 'estorno') {
+    if (!numero.trim()) return;
+    setCarregando(true);
+    const resultado = await ipcPdv.buscarVenda({ numero: numero.trim() });
+    setCarregando(false);
+
+    if (!resultado.ok) {
+      mostrarErro(resultado.error);
+      return;
+    }
+
+    if (destino === 'alterar') {
+      await carregarVendaParaAlterar(resultado.data.venda);
+    } else {
+      setVendaEstorno(resultado.data.venda);
+      setItensEstorno(resultado.data.itens);
+    }
+  }
+
+  async function abrirModalEstorno() {
+    setModal('estorno');
+    setVendaEstorno(null);
+    setItensEstorno([]);
+    setCarregando(true);
+    const resultado = await ipcPdv.ultimasVendas({ limite: 20 });
+    setCarregando(false);
+    if (resultado.ok) setVendasRecentes(resultado.data);
+  }
+
+  async function cancelarVenda(venda: Sale, motivo: string) {
+    setEnviando(true);
+    try {
+      const resultado = await ipcPdv.cancelarVenda({
+        saleId: venda.id,
+        idempotencyKey: novaChaveIdempotencia('cancelar'),
+        motivo,
+        operador: OPERADOR_PADRAO,
+      });
+      if (!resultado.ok) {
+        mostrarErro(resultado.error);
+        return;
+      }
+      setModal('nenhum');
+      setVendaEstorno(null);
+      setItensEstorno([]);
+      mostrarToast(`Venda ${venda.numero} cancelada e estoque devolvido.`);
+      await recarregarTudo();
+    } finally {
+      setEnviando(false);
+    }
+  }
+
+  async function estornarItens(
+    venda: Sale,
+    selecoes: ItemEstornoSelecionado[],
+    motivo: string
+  ) {
+    if (selecoes.length === 0) return;
+    setEnviando(true);
+    try {
+      const resultado = await ipcPdv.estornarItens({
+        saleId: venda.id,
+        idempotencyKey: novaChaveIdempotencia('estornar'),
+        itens: selecoes,
+        motivo,
+        operador: OPERADOR_PADRAO,
+      });
+      if (!resultado.ok) {
+        mostrarErro(resultado.error);
+        return;
+      }
+      setModal('nenhum');
+      setVendaEstorno(null);
+      setItensEstorno([]);
+      mostrarToast(`Estorno da venda ${venda.numero} registrado.`);
+      await recarregarTudo();
+    } finally {
+      setEnviando(false);
+    }
+  }
+
+  async function abrirCaixa(operador: string, aberturaCentavos: number) {
+    setEnviando(true);
+    try {
+      const resultado = await ipcPdv.abrirCaixa({ operador, aberturaCentavos });
+      if (!resultado.ok) {
+        mostrarErro(resultado.error);
+        return;
+      }
+      setSessao(resultado.data);
+      setModal('nenhum');
+      mostrarToast('Caixa aberto.');
+    } finally {
+      setEnviando(false);
+    }
+  }
+
+  /* ── Derivados ──────────────────────────────────────────────── */
+
+  const subtotalCentavos = subtotalCarrinho(carrinho);
+  const totalCentavos = totalComDesconto(carrinho, descontoCentavos);
+  const trocoCentavos = Math.max(
+    0,
+    (formaPagamento === 'DINHEIRO' ? recebidoCentavos : totalCentavos) - totalCentavos
+  );
+
+  const itemEmEdicao =
+    indiceSelecionado !== null ? carrinho[indiceSelecionado] : undefined;
+
+  /* ── Render ─────────────────────────────────────────────────── */
+
   return (
-    <div className="h-screen w-screen overflow-hidden bg-slate-50 text-slate-900 font-sans antialiased flex flex-col">
-      {/* Barra superior */}
-      <header className="h-16 border-b border-slate-200 bg-white flex items-center justify-between px-6 shrink-0 shadow-sm">
-        <div className="flex items-center gap-3">
-          <ShoppingBag className="w-7 h-7 text-emerald-700" />
-          <div>
-            <h1 className="text-lg font-bold tracking-tight">Empório</h1>
-            <p className="text-xs text-slate-500">PDV — Venda Rápida</p>
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-50 text-[18px] text-slate-900 antialiased">
+      <CabecalhoPDV
+        nomeLoja={config?.nomeLoja ?? 'Empório'}
+        sessao={sessao}
+        alertas={alertas}
+        relogio={relogio}
+        aoAbrirGestao={() => void abrirJanelaGestao()}
+        aoAlternarCaixa={() => setModal('caixa')}
+        aoVerAlertas={() => setBanner({
+          titulo: 'Alertas',
+          mensagem: `${alertas.estoqueBaixo} produto(s) com estoque baixo e ${alertas.validadeProxima} de validade.`,
+        })}
+      />
+
+      {banner && (
+        <div className="px-6 pt-4">
+          <Banner
+            titulo={banner.titulo}
+            mensagem={banner.mensagem}
+            onFechar={() => setBanner(null)}
+          />
+        </div>
+      )}
+
+      <main className="flex min-h-0 flex-1 overflow-hidden">
+        {/* Coluna esquerda: busca + grade */}
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden p-6">
+          <BarraBusca
+            valor={busca}
+            aoMudar={(valor) => {
+              setBusca(valor);
+              if (valor.trim().length < 2) setSugestoes([]);
+            }}
+            aoEnviar={(termo) => void aoBuscar(termo)}
+            sugestoes={sugestoes}
+            termoSugestoes={termoSugestoes}
+            aoEscolherSugestao={(produto) => {
+              setSugestoes([]);
+              setTermoSugestoes('');
+              setBusca('');
+              adicionarProduto(produto);
+            }}
+            aoFocarBusca={focarBusca}
+            refInputExterno={refBusca}
+            mensagem={
+              vendaEmEdicao
+                ? `Alterando a venda ${vendaEmEdicao.numero}: ajuste o carrinho e salve com F2.`
+                : undefined
+            }
+          />
+
+          <div className="mt-5 min-h-0 flex-1 overflow-y-auto pr-1">
+            <GradeProdutos
+              produtos={produtos}
+              validadeLote={validadeLote}
+              aoEscolher={adicionarProduto}
+            />
           </div>
         </div>
 
-        <div className="flex items-center gap-4">
-          <div className="hidden md:flex items-center gap-3 text-xs text-slate-500">
-            <Clock className="w-4 h-4" />
-            <span id="clock">{formatDateTimeBR(new Date())}</span>
-          </div>
-
-          {/* Badge de alertas */}
-          <button
-            className="flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition"
-            title="Ver alertas de estoque e validade"
-          >
-            <AlertTriangle className="w-4 h-4" />
-            <span className="font-semibold text-xs">Alertas</span>
-            <span className="px-1.5 py-0.5 rounded text-xs bg-amber-200 text-amber-900 font-bold">0</span>
-          </button>
-        </div>
-      </header>
-
-      <main className="flex-1 overflow-hidden relative">
-        {/* Área de venda - a ser preenchida na Spec 03 */}
-        <div className="absolute inset-0 flex items-center justify-center">
-          <div className="text-center">
-            <div className="w-16 h-16 rounded-full bg-slate-200 flex items-center justify-center mx-auto mb-4">
-              <Layout className="w-8 h-8 text-slate-400" />
-            </div>
-            <h2 className="text-xl font-semibold text-slate-800">PDV do Empório</h2>
-            <p className="text-slate-500 text-sm mt-2">
-              Módulo de venda rápida em construção.<br />
-                          Escolha produtos, informe gramas/unidade e confirme.
-            </p>
-          </div>
+        {/* Coluna direita: carrinho (≈40%) */}
+        <div className="w-[40%] min-w-[420px] shrink-0">
+          <PainelCarrinho
+            carrinho={carrinho}
+            indiceSelecionado={indiceSelecionado}
+            aoSelecionar={setIndiceSelecionado}
+            aoAlterarQuantidade={(indice, quantidade) =>
+              setCarrinho((atual) => definirQuantidade(atual, indice, quantidade))
+            }
+            aoEditarGramas={(indice) => {
+              const item = carrinho[indice];
+              const produto = produtos.find((p) => p.id === item.productId);
+              if (!produto) return;
+              setEstadoGramas({ produto, indice });
+              setModal('gramas');
+            }}
+            aoRemover={(indice) =>
+              setCarrinho((atual) => removerItem(atual, indice))
+            }
+            formaPagamento={formaPagamento}
+            aoMudarFormaPagamento={(forma) => {
+              setFormaPagamento(forma);
+              if (forma !== 'DINHEIRO') setRecebidoCentavos(0);
+            }}
+            descontoCentavos={descontoCentavos}
+            aoMudarDesconto={setDescontoCentavos}
+            recebidoCentavos={recebidoCentavos}
+            aoMudarRecebido={setRecebidoCentavos}
+            subtotalCentavos={subtotalCentavos}
+            totalCentavos={totalCentavos}
+            trocoCentavos={trocoCentavos}
+            clienteNome={clienteNome}
+            aoMudarClienteNome={setClienteNome}
+            clienteTelefone={clienteTelefone}
+            aoMudarClienteTelefone={setClienteTelefone}
+            aoConfirmar={() => void confirmarVenda()}
+            aoAbrirCaixa={() => setModal('caixa')}
+            enviando={enviando}
+            caixaAberto={Boolean(sessao)}
+            modoEdicao={Boolean(vendaEmEdicao)}
+            numeroVendaEmEdicao={vendaEmEdicao?.numero}
+            totalVendaOriginal={vendaEmEdicao?.totalCentavos}
+            aoCancelarEdicao={() => {
+              setVendaEmEdicao(null);
+              setCarrinho([]);
+              setDescontoCentavos(0);
+              setRecebidoCentavos(0);
+              focarBusca();
+            }}
+          />
         </div>
       </main>
+
+      {/* Modais */}
+      <ModalGramas
+        aberto={modal === 'gramas' && estadoGramas !== null}
+        nomeProduto={estadoGramas?.produto.nome ?? ''}
+        precoKgCentavos={estadoGramas?.produto.precoVendaCentavos ?? 0}
+        valorInicial={itemEmEdicao?.quantidade ?? 0}
+        onConfirmar={confirmarGramas}
+        onCancelar={() => {
+          setEstadoGramas(null);
+          setModal('nenhum');
+        }}
+      />
+
+      <ModalCupom
+        aberto={modal === 'cupom'}
+        venda={ultimaVenda ?? undefined}
+        itens={itensUltimaVenda}
+        config={config}
+        onFechar={() => {
+          setModal('nenhum');
+          setUltimaVenda(null);
+          setItensUltimaVenda([]);
+          focarBusca();
+        }}
+        aoImprimir={() => void imprimirCupom()}
+      />
+
+      <ModalAlterar
+        aberto={modal === 'alterar'}
+        vendas={vendasRecentes}
+        carregando={carregando}
+        onFechar={() => setModal('nenhum')}
+        aoBuscarPorNumero={(numero) => void buscarVendaPorNumero(numero, 'alterar')}
+        aoEscolherVenda={(venda) => void carregarVendaParaAlterar(venda)}
+      />
+
+      <ModalEstorno
+        aberto={modal === 'estorno'}
+        venda={vendaEstorno ?? undefined}
+        itens={itensEstorno}
+        carregando={carregando}
+        onFechar={() => setModal('nenhum')}
+        aoBuscarPorNumero={(numero) => void buscarVendaPorNumero(numero, 'estorno')}
+        aoCancelarVenda={(venda, motivo) => void cancelarVenda(venda, motivo)}
+        aoEstornarItens={(venda, selecoes, motivo) =>
+          void estornarItens(venda, selecoes, motivo)
+        }
+        aoAbrirCaixa={() => setModal('caixa')}
+        caixaAberto={Boolean(sessao)}
+      />
+
+      <ModalAbrirCaixa
+        aberto={modal === 'caixa'}
+        onFechar={() => setModal('nenhum')}
+        aoAbrir={(operador, valor) => void abrirCaixa(operador, valor)}
+      />
+
+      <ToastArea toasts={toasts} onFechar={(id) => setToasts((atuais) => atuais.filter((t) => t.id !== id))} />
+
+      {alertas.total > 0 && (
+        <div className="pointer-events-none fixed bottom-4 left-4 z-40 flex items-center gap-2 rounded-xl border-2 border-amber-300 bg-amber-50 px-3 py-2 text-[16px] font-semibold text-amber-900">
+          <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+          {alertas.total} alerta(s)
+        </div>
+      )}
     </div>
   );
 };

@@ -17,7 +17,11 @@ let db: Database.Database | null = null;
 export function openDb(dbPath?: string): Database.Database {
   if (db) return db;
 
-  const resolvedPath = dbPath ?? path.join(app.getPath('userData'), 'emporio.sqlite');
+  // `EMPORIO_DB_PATH` permite isolar o banco em testes E2E (arquivo próprio
+  // por execução). Não altera nenhuma regra de validação — é só o caminho.
+  const caminhoEnv = process.env.EMPORIO_DB_PATH;
+  const resolvedPath =
+    dbPath ?? caminhoEnv ?? path.join(app.getPath('userData'), 'emporio.sqlite');
   db = new Database(resolvedPath);
 
   // PRAGMAs de segurança e desempenho
