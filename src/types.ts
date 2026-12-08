@@ -148,6 +148,11 @@ export interface WhatsAppOutboxItem {
   criadoEm: string;
   atualizadoEm: string;
   enviadoEm?: string;
+  /**
+   * Link `https://wa.me/<numero>?text=...` para envio manual.
+   * Só é preenchido enquanto o item não foi enviado (provider MANUAL).
+   */
+  linkWhatsapp?: string;
 }
 
 export interface AlertaResumo {
