@@ -119,3 +119,31 @@ export function tituloErro(error: ErrorInfo): string {
       return 'Erro';
   }
 }
+
+/**
+ * Texto do aviso **não intrusivo** de alertas no PDV (Spec 04 §3).
+ *
+ * Ex.: "3 lote(s) vencem em 7 dias e 2 produto(s) com estoque baixo."
+ * Devolve `null` quando não há nada a avisar (sem faixa na tela).
+ */
+export function textoAvisoAlertas(resumo: {
+  estoqueBaixo: number;
+  validadeProxima: number;
+  total: number;
+}): string | null {
+  const partes: string[] = [];
+
+  if (resumo.validadeProxima > 0) {
+    partes.push(
+      `${resumo.validadeProxima} lote(s) vencem em até 7 dias`
+    );
+  }
+  if (resumo.estoqueBaixo > 0) {
+    partes.push(
+      `${resumo.estoqueBaixo} produto(s) com estoque baixo`
+    );
+  }
+  if (partes.length === 0) return null;
+
+  return `${partes.join(' e ')}. Toque em "Alertas" para ver.`;
+}

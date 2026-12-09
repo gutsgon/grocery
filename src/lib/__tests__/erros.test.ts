@@ -3,7 +3,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { mensagemErro, tituloErro } from '../erros';
+import { mensagemErro, tituloErro, textoAvisoAlertas } from '../erros';
 import type { ErrorInfo } from '../result';
 
 function erro(codigo: ErrorInfo['code'], message = '', details?: unknown): ErrorInfo {
@@ -49,5 +49,28 @@ describe('Mensagens de erro do PDV', () => {
     expect(mensagemErro(erro('VALIDACAO', 'Nome do cliente é obrigatório'))).toBe(
       'Nome do cliente é obrigatório'
     );
+  });
+});
+
+describe('Aviso não intrusivo de alertas (Spec 04 §3)', () => {
+  it('não mostra nada quando não há alertas', () => {
+    expect(textoAvisoAlertas({ estoqueBaixo: 0, validadeProxima: 0, total: 0 })).toBeNull();
+  });
+
+  it('menciona lotes vencendo e estoque baixo', () => {
+    const texto = textoAvisoAlertas({
+      estoqueBaixo: 2,
+      validadeProxima: 3,
+      total: 5,
+    });
+    expect(texto).toContain('3 lote(s) vencem');
+    expect(texto).toContain('2 produto(s) com estoque baixo');
+    expect(texto).toContain('Alertas');
+  });
+
+  it('menciona só o que existe', () => {
+    const texto = textoAvisoAlertas({ estoqueBaixo: 0, validadeProxima: 1, total: 1 });
+    expect(texto).toContain('1 lote(s)');
+    expect(texto).not.toContain('estoque baixo');
   });
 });

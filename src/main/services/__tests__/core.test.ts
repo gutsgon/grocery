@@ -86,12 +86,12 @@ function criarProdutoG(nome = 'Item G', estoque = 1000, precoKg = 4000): string 
 /* ── Teste 1: Migração ───────────────────────────────────────── */
 
 describe('Migração do banco', () => {
-  it('cria todas as tabelas e define user_version = 2', () => {
+  it('cria todas as tabelas e define user_version = 3', () => {
     const db = openTestDb();
     initDb();
 
     const version = db.pragma('user_version', { simple: true }) as number;
-    expect(version).toBe(2);
+    expect(version).toBe(3);
 
     const tabelas = db
       .prepare("SELECT name FROM sqlite_master WHERE type='table'")
@@ -102,7 +102,7 @@ describe('Migração do banco', () => {
       'stock_movements', 'cash_sessions', 'sales', 'sale_items',
       'sale_returns', 'cash_movements', 'finance_entries',
       'whatsapp_outbox', 'counters', 'audit_log',
-      'idempotency_keys', 'sale_item_batches',
+      'idempotency_keys', 'sale_item_batches', 'alert_resolutions',
     ]) {
       expect(nomes).toContain(t);
     }
@@ -118,7 +118,7 @@ describe('Migração do banco', () => {
     initDb();
     initDb();
     const version = db.pragma('user_version', { simple: true }) as number;
-    expect(version).toBe(2);
+    expect(version).toBe(3);
     closeDb();
   });
 });

@@ -149,3 +149,82 @@
 - **Motivo:** um componente React é uma função; passada direto ao setter, o
   React a tratava como inicializador lazy do estado e a chamava fora do ciclo
   de render (hooks inválidos — erro React #311, tela em branco).
+
+---
+
+## 2026-12-08 — Spec 04 (Alertas de validade + fila WhatsApp) — Agente: Spec 04
+
+### D-018 — Navegação da Gestão por hash e rota inicial na query
+- **Decisão:** a janela Gestão navega por hash (`#/alertas`, `#/fila`,
+  `#/config`, …). A rota inicial chega na query do `loadFile`
+  (`?window=gestao&rota=alertas`) e, se a janela já estiver aberta, o main
+  envia o evento `event:navegar` (`{ rota }`).
+- **Motivo:** spec 04 §3 — "badge no PDV … clicável → abre Gestão em
+  `#/alertas`". A query garante a tela certa já no primeiro paint (sem
+  depender da corrida entre o evento e o mount do React).
+
+### D-019 — O override por produto SUBSTITUI a janela global
+- **Decisão:** a janela efetiva de validade é
+  `products.alerta_validade_dias` quando o campo existe, senão
+  `settings.alerta_validade_dias_padrao` (7). `0` = sem alerta de validade
+  para o produto. Um override **maior** que o padrão amplia a janela; um
+  override **menor** restringe (ex.: override 3 → só alerta a 3 dias).
+- **Motivo:** spec 04 §2, marcado como **normativo** ("Janela efetiva por
+  lote/produto: `product.alerta_validade_dias` se não nulo, senão …").
+  O texto de §6.1 ("override produto 3 → em 5 dias alerta") contradiz a
+  §2; prevalece a seção declarada normativa — o override que restringe é
+  justamente o que dá sentido ao campo.
+  Teste correspondente: `alertas-spec04.test.ts` → "override do produto
+  substitui o default (3 dias)".
+
+### D-020 — Provider WhatsApp manual por padrão, com confirmação explícita
+- **Decisão:** sem token da Cloud API, o provider é `MANUAL`: o worker
+  **não** consome a fila (o item segue `PENDENTE`), a tela oferece "Abrir
+  WhatsApp" (link `wa.me`) e o dono confirma com "Marcar como enviado".
+  Nenhum item vira `ENVIADO` sem envio real.
+- **Motivo:** spec 04 §4 — "Proibido fingir `ENVIADO` sem envio real".
+
+### D-021 — O token da Cloud API nunca sai do main
+- **Decisão:** o token fica em `settings.whatsapp_token` (SQLite local). O
+  IPC devolve apenas `tokenConfigurado: boolean`; a tela mostra `••••` e
+  campo vazio = manter o token atual. Erros do provider são sanitizados
+  (só código HTTP + motivo genérico, máx. 500 chars, sem stack e sem token).
+- **Motivo:** spec 04 §5.
+
+### D-022 — Lote vencido não enfileira WhatsApp
+- **Decisão:** o lote já vencido aparece como alerta interno
+  `VALIDIDADE_VENCIDA` (badge + tela de Alertas), mas **não** gera mensagem
+  na fila: o `whatsapp_outbox.tipo` só aceita `ESTOQUE_BAIXO|VALIDADE` e não
+  há template de mensagem para "vencido".
+- **Motivo:** spec 04 §2 (vencido gera alerta próprio) + §4 (payload da
+  mensagem só existe para "vence em" e "estoque baixo").
+
+### D-023 — Backoff: PENDENTE entre tentativas, FALHA na 5ª
+- **Decisão:** falhas intermediárias devolvem o item para `PENDENTE` com
+  `proxima_tentativa_em` = 30 s → 2 min → 10 min → 1 h. Na 5ª tentativa o
+  item fica em `FALHA` com `proxima_tentativa_em = null` (aguarda reenvio
+  manual por `gestao:outbox:reenviar`).
+- **Motivo:** spec 04 §4 — "backoff exponencial … (máx. 5 tentativas) →
+  `FALHA` (mantém para reenvio manual)".
+
+### D-024 — `settings.whatsapp_numero` é compartilhado
+- **Decisão:** o telefone do WhatsApp tem uma única origem
+  (`settings.whatsapp_numero`); salvar a configuração geral sem informar o
+  telefone **preserva** o valor atual.
+- **Motivo:** a spec 04 §5 fala em um único telefone da loja; duas colunas
+  duplicadas divergiriam silenciosamente.
+
+### D-025 — Resolução de alerta registrada pela dedupe key do dia
+- **Decisão:** `alert_resolutions (dedupe_key PRIMARY KEY, criado_em)`.
+  "Resolver" grava a chave do alerta do dia; a listagem marca `resolvido`
+  quando existe registro com a mesma chave. `AJUSTAR_ESTOQUE` registra a
+  resolução e dá entrada de estoque na **mesma** transação.
+- **Motivo:** spec 04 §3 ("Resolver" — marca como visto/ajuste) e a
+  idempotência: repetir a resolução não causa efeito colateral.
+
+### D-026 — Alertas internos são gerados mesmo com o WhatsApp desligado
+- **Decisão:** `whatsapp_ativo = 0` apenas impede o **enfileiramento**; os
+  alertas internos (badge do PDV, faixa não intrusiva e tela de Alertas)
+  continuam sendo gerados normalmente.
+- **Motivo:** spec 04 §4 — "`whatsapp_ativo=0` → enfileira? **Decisão: não
+  enfileira** (evita lixo); alertas internos continuam".

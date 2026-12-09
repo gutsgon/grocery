@@ -9,9 +9,9 @@
  *   `event:data-changed` (comunicação entre janelas só por SQLite + evento).
  */
 
-import { ipcMain } from 'electron';
+import { ipcMain, shell } from 'electron';
 import type { CartItem } from '../types';
-import type { PDVItemVenda } from '../ipc-contract';
+import type { PDVItemVenda, GestaoWhatsappStatus } from '../ipc-contract';
 import {
   confirmarVenda,
   alterarVenda,
@@ -50,18 +50,29 @@ import {
   getResumoFinanceiro,
   listProximasMovimentacoes,
 } from './services/finance';
-import { getConfig, saveConfig } from './services/config';
+import {
+  getConfig,
+  saveConfig,
+  getConfigWhatsApp,
+  getCredenciaisWhatsApp,
+  saveConfigWhatsApp,
+} from './services/config';
 import {
   gerarAlertas,
   listarAlertas,
   getAlertaResumo,
   listOutbox,
+  obterOutboxPorId,
+  contarOutbox,
   claimProximoOutbox,
   marcarOutboxEnviado,
   marcarOutboxFalha,
   reenviarOutbox,
   proximaTentativaBackoff,
+  resolverAlerta,
 } from './services/alertas';
+import { construirLinkWhatsApp, tipoProviderWhatsApp } from './whatsapp';
+import { estaOnline, iniciarWorkerOutbox, processarOutboxAgora } from './workers/outbox-worker';
 import { criarBackup } from './db/backup';
 import { notificarDataChanged, type EntidadeAlterada } from './events';
 import { ok, fail } from '../lib/result';
@@ -162,6 +173,36 @@ function parseProduto(obj: Objeto): SaveProductInput {
     alertaValidadeDias: inteiroOpcional(obj, 'alertaValidadeDias', { min: 0 }),
     ativo: booleanoOpcional(obj, 'ativo'),
   };
+}
+
+/**
+ * Texto opcional "cru": distingue campo ausente (`undefined` = manter o valor
+ * atual) de string vazia (`''` = limpar o valor).
+ *
+ * Usado na config do WhatsApp (token em branco = manter, phone_number_id em
+ * branco = limpar).
+ */
+function textoOpcionalBruto(obj: Objeto, chave: string, max: number): string | undefined {
+  if (!Object.prototype.hasOwnProperty.call(obj, chave)) return undefined;
+  const valor = obj[chave];
+  if (valor === undefined || valor === null) return undefined;
+  if (typeof valor !== 'string') {
+    throw new PayloadInvalidoError(`${chave} deve ser texto`);
+  }
+  const trimmed = valor.trim();
+  if (trimmed.length > max) {
+    throw new PayloadInvalidoError(`${chave} excede o limite de ${max} caracteres`);
+  }
+  return trimmed;
+}
+
+/** Booleano obrigatório (o validador só oferece o opcional). */
+function booleanoObrigatorioLocal(obj: Objeto, chave: string): boolean {
+  const valor = booleanoOpcional(obj, chave);
+  if (valor === undefined) {
+    throw new PayloadInvalidoError(`${chave} é obrigatório (verdadeiro/falso)`);
+  }
+  return valor;
 }
 
 /* ── Registro dos handlers ────────────────────────────────────── */
@@ -472,24 +513,43 @@ export function registerIpcHandlers(): void {
 
     'gestao:outbox:listar': (payload: unknown) => {
       const obj = exigirObjeto(payload ?? {}, 'outbox:listar');
-      return ok(
-        listOutbox({
-          status: enumOpcional(obj, 'status', [
-            'PENDENTE',
-            'ENVIANDO',
-            'ENVIADO',
-            'FALHA',
-            'CANCELADO',
-          ] as const),
-          limite: inteiroOpcional(obj, 'limite', { min: 1, max: 500 }),
-        })
-      );
+      const itens = listOutbox({
+        status: enumOpcional(obj, 'status', [
+          'PENDENTE',
+          'ENVIANDO',
+          'ENVIADO',
+          'FALHA',
+          'CANCELADO',
+        ] as const),
+        limite: inteiroOpcional(obj, 'limite', { min: 1, max: 500 }),
+      });
+
+      // No provider MANUAL cada item ainda não enviado ganha o link wa.me
+      // (o envio é feito pelo dono; o item continua PENDENTE até a confirmação).
+      if (tipoProviderWhatsApp() === 'MANUAL') {
+        return ok(
+          itens.map((item) =>
+            item.status === 'ENVIADO' || item.status === 'CANCELADO'
+              ? item
+              : {
+                  ...item,
+                  linkWhatsapp: construirLinkWhatsApp(item.telefone, item.mensagem),
+                }
+          )
+        );
+      }
+      return ok(itens);
     },
 
     'gestao:outbox:reenviar': (payload: unknown) => {
       const obj = exigirObjeto(payload, 'outbox:reenviar');
       const resultado = reenviarOutbox(inteiroObrigatorio(obj, 'id', { min: 1 }));
-      if (resultado.ok) notificarDataChanged(['outbox']);
+      if (resultado.ok) {
+        notificarDataChanged(['outbox']);
+        // Tentativa imediata de envio (o worker periódico continua como
+        // garantia; offline não perde nada — o item fica PENDENTE).
+        void processarOutboxAgora();
+      }
       return resultado;
     },
 
@@ -515,13 +575,85 @@ export function registerIpcHandlers(): void {
     'gestao:alertas:listar': () => ok(listarAlertas()),
 
     'gestao:alertas:gerar': (payload: unknown) => {
-      const obj = exigirObjeto(payload ?? {}, 'alertas:gerar');
-      const config = getConfig();
-      const numero = config.ok ? config.data.whatsappNumero : undefined;
-      const ativo = config.ok ? config.data.whatsappAtivo : false;
-      const resultado = gerarAlertas(numero, ativo);
+      exigirObjeto(payload ?? {}, 'alertas:gerar');
+      // Lê o destino do WhatsApp das settings (numero + whatsapp_ativo).
+      const resultado = gerarAlertas();
       notificarDataChanged(['alertas', 'outbox']);
       return ok(resultado);
+    },
+
+    'gestao:alertas:resolver': (payload: unknown) => {
+      const obj = exigirObjeto(payload, 'alertas:resolver');
+      const resultado = resolverAlerta({
+        dedupeKey: textoObrigatorio(obj, 'dedupeKey', { max: 200 }),
+        ato: enumObrigatorio(obj, 'ato', ['DISPENSAR', 'AJUSTAR_ESTOQUE'] as const),
+        quantidade: inteiroOpcional(obj, 'quantidade', { min: 1 }),
+        observacao: textoOpcional(obj, 'observacao', { max: 500 }),
+        ator: textoObrigatorio(obj, 'ator', { max: 100 }),
+      });
+      if (resultado.ok) {
+        notificarDataChanged(['alertas', 'estoque', 'produtos', 'lotes', 'outbox']);
+      }
+      return resultado;
+    },
+
+    /* ── WhatsApp (Spec 04) ── */
+
+    'gestao:whatsapp:status': () => {
+      const config = getConfigWhatsApp();
+      const credenciais = getCredenciaisWhatsApp();
+      const status: GestaoWhatsappStatus = {
+        online: estaOnline(),
+        provider: tipoProviderWhatsApp(),
+        telefone: config.numero,
+        ativo: config.ativo,
+        // O token NUNCA é devolvido — apenas se está configurado.
+        tokenConfigurado: credenciais.tokenConfigurado,
+        phoneNumberId: credenciais.phoneNumberId,
+        pendentes: contarOutbox(['PENDENTE', 'ENVIANDO']),
+        falhas: contarOutbox(['FALHA']),
+      };
+      return ok(status);
+    },
+
+    'gestao:whatsapp:salvar': (payload: unknown) => {
+      const obj = exigirObjeto(payload, 'whatsapp:salvar');
+      const resultado = saveConfigWhatsApp({
+        telefone: textoOpcionalBruto(obj, 'telefone', 40),
+        ativo: booleanoObrigatorioLocal(obj, 'ativo'),
+        // Token em branco = manter o atual.
+        token: textoOpcionalBruto(obj, 'token', 500),
+        phoneNumberId: textoOpcionalBruto(obj, 'phoneNumberId', 100),
+      });
+      if (!resultado.ok) return resultado;
+
+      const config = getConfigWhatsApp();
+      const credenciais = getCredenciaisWhatsApp();
+      const status: GestaoWhatsappStatus = {
+        online: estaOnline(),
+        provider: tipoProviderWhatsApp(),
+        telefone: config.numero,
+        ativo: config.ativo,
+        tokenConfigurado: credenciais.tokenConfigurado,
+        phoneNumberId: credenciais.phoneNumberId,
+        pendentes: contarOutbox(['PENDENTE', 'ENVIANDO']),
+        falhas: contarOutbox(['FALHA']),
+      };
+      notificarDataChanged(['config', 'outbox', 'alertas']);
+      return ok(status);
+    },
+
+    'gestao:outbox:abrirWhatsapp': async (payload: unknown) => {
+      const obj = exigirObjeto(payload, 'outbox:abrirWhatsapp');
+      const id = inteiroObrigatorio(obj, 'id', { min: 1 });
+      const item = obterOutboxPorId(id);
+      if (!item) return fail('NAO_ENCONTRADO', 'Item da fila não encontrado');
+      if (item.status !== 'PENDENTE' && item.status !== 'FALHA') {
+        return fail('VALIDACAO', 'Item da fila não está disponível para envio manual');
+      }
+      const link = construirLinkWhatsApp(item.telefone, item.mensagem);
+      await shell.openExternal(link);
+      return ok(undefined);
     },
 
     'gestao:config:ler': () => getConfig(),
@@ -562,6 +694,11 @@ export function registerIpcHandlers(): void {
       executar(handler, payload)
     );
   }
+
+  // Worker da fila WhatsApp (offline-first): roda no main, drena o backlog
+  // a cada 30 s e reage ao evento `online`. Started aqui (e não no index)
+  // para que o boot do app já tenha a fila ativa.
+  iniciarWorkerOutbox();
 }
 
 /** Canais registrados (usado por testes e documentação). */
@@ -591,10 +728,18 @@ export const IPC_CHANNELS: readonly string[] = [
   'gestao:financeiro:quitar',
   'gestao:outbox:listar',
   'gestao:outbox:reenviar',
+  'gestao:outbox:claim',
+  'gestao:outbox:marcarEnviado',
+  'gestao:outbox:marcarFalha',
+  'gestao:outbox:abrirWhatsapp',
+  'gestao:whatsapp:status',
+  'gestao:whatsapp:salvar',
   'gestao:config:ler',
   'gestao:config:salvar',
   'gestao:backup:criar',
   'gestao:alertas:listar',
+  'gestao:alertas:gerar',
+  'gestao:alertas:resolver',
 ];
 
 export type { EntidadeAlterada, Result };
