@@ -1,9 +1,12 @@
 /**
  * Empório — Janela Gestão (Spec 04: Alertas + Fila WhatsApp; Spec 05: Dashboard/Financeiro).
  *
- * Navegação por hash (`#/alertas`, `#/fila`, `#/config`) para que o badge do
- * PDV possa abrir a tela certa. A tela de Alertas mostra validade e estoque
- * baixo; a fila do WhatsApp mostra as mensagens enfileiradas (offline-first).
+ * Navegação por hash (`#/dashboard`, `#/alertas`, `#/fila`, `#/financeiro`,
+ * `#/config`) para que o badge do PDV possa abrir a tela certa.
+ *
+ * - Dashboard (Spec 05): 4 cards do dinheiro + próximas movimentações + contas.
+ * - Financeiro (Spec 05): contas a pagar e a receber com filtro e ações.
+ * - Alertas / Fila / Config (Spec 04): validade, estoque e WhatsApp.
  */
 
 import React from 'react';
@@ -19,14 +22,21 @@ import {
 import type {
   AlertaListado,
   GestaoWhatsappStatus,
+  ResumoFinanceiro,
   StatusOutbox,
 } from '../../ipc-contract';
-import type { ShopSettings, WhatsAppOutboxItem } from '../../types';
+import type { Expense, ShopSettings, WhatsAppOutboxItem } from '../../types';
 import { ipcGestao, ouvirDataChanged, ouvirNavegar } from '../../lib/ipc-client';
+import { ipcFinanceiro } from '../../lib/ipc-financeiro';
 import { mensagemErro } from '../../lib/erros';
 import { TelaAlertas } from './components/TelaAlertas';
 import { TelaOutbox } from './components/TelaOutbox';
 import { TelaConfiguracoes } from './components/TelaConfiguracoes';
+import { TelaDashboard } from './components/TelaDashboard';
+import { TelaFinanceiro, type FiltroStatus } from './components/TelaFinanceiro';
+import { ModalNovaConta, type DadosNovaConta } from './components/ModalNovaConta';
+import { ModalQuitarConta, type FormaQuitacao } from './components/ModalQuitarConta';
+import { ModalCancelarConta } from './components/ModalCancelarConta';
 
 const NAV = [
   { id: 'dashboard', label: 'Dashboard', icon: Layout },
@@ -67,6 +77,19 @@ export const AppGestao: React.FC = () => {
   const [ocupado, setOcupado] = React.useState(false);
   const [erro, setErro] = React.useState('');
   const [aviso, setAviso] = React.useState('');
+
+  /* ── Financeiro (Spec 05) ─────────────────────────────────────── */
+
+  const [resumo, setResumo] = React.useState<ResumoFinanceiro | undefined>(undefined);
+  const [contas, setContas] = React.useState<Expense[]>([]);
+  /** Contas abertas — é o que o Dashboard mostra (independente do filtro). */
+  const [contasAbertas, setContasAbertas] = React.useState<Expense[]>([]);
+  const [proximas, setProximas] = React.useState<Expense[]>([]);
+  const [filtro, setFiltro] = React.useState<FiltroStatus>('ABERTA');
+  const [modalNova, setModalNova] = React.useState(false);
+  const [contaQuitar, setContaQuitar] = React.useState<Expense | undefined>(undefined);
+  const [contaCancelar, setContaCancelar] = React.useState<Expense | undefined>(undefined);
+  const [erroFinanceiro, setErroFinanceiro] = React.useState('');
 
   /* ── Navegação ───────────────────────────────────────────────── */
 
@@ -124,11 +147,32 @@ export const AppGestao: React.FC = () => {
     if (resultadoConfig.ok) setConfig(resultadoConfig.data);
   }, []);
 
+  /** Carrega cards, contas e próximas movimentações do financeiro. */
+  const carregarFinanceiro = React.useCallback(async () => {
+    const statusFiltro =
+      filtro === 'TODAS' ? undefined : filtro === 'ABERTA' ? 'ABERTA' : 'QUITADA';
+    const [resultadoResumo, resultadoContas, resultadoAbertas, resultadoProximas] = await Promise.all([
+      ipcFinanceiro.resumo(),
+      ipcFinanceiro.listar(statusFiltro ? { status: statusFiltro } : undefined),
+      ipcFinanceiro.listar({ status: 'ABERTA' }),
+      ipcFinanceiro.proximas({ dias: 7 }),
+    ]);
+    if (resultadoResumo.ok) setResumo(resultadoResumo.data);
+    else setErro(mensagemErro(resultadoResumo.error));
+    if (resultadoContas.ok) setContas(resultadoContas.data);
+    else setErro(mensagemErro(resultadoContas.error));
+    if (resultadoAbertas.ok) setContasAbertas(resultadoAbertas.data);
+    else setErro(mensagemErro(resultadoAbertas.error));
+    if (resultadoProximas.ok) setProximas(resultadoProximas.data);
+    else setErro(mensagemErro(resultadoProximas.error));
+  }, [filtro]);
+
   React.useEffect(() => {
     void carregarAlertas();
     void carregarOutbox();
     void carregarStatus();
-  }, [carregarAlertas, carregarOutbox, carregarStatus]);
+    void carregarFinanceiro();
+  }, [carregarAlertas, carregarOutbox, carregarStatus, carregarFinanceiro]);
 
   React.useEffect(() => {
     return ouvirDataChanged((entities) => {
@@ -141,10 +185,87 @@ export const AppGestao: React.FC = () => {
       if (entities.includes('config')) {
         void carregarStatus();
       }
+      if (
+        entities.includes('financeiro') ||
+        entities.includes('vendas') ||
+        entities.includes('caixa')
+      ) {
+        void carregarFinanceiro();
+      }
     });
-  }, [carregarAlertas, carregarOutbox, carregarStatus]);
+  }, [carregarAlertas, carregarOutbox, carregarStatus, carregarFinanceiro]);
 
   /* ── Ações ───────────────────────────────────────────────────── */
+
+  /* Financeiro (Spec 05) */
+
+  async function salvarConta(dados: DadosNovaConta) {
+    setOcupado(true);
+    setErroFinanceiro('');
+    try {
+      const resultado = await ipcFinanceiro.salvar({
+        tipo: dados.tipo,
+        descricao: dados.descricao,
+        categoria: dados.categoria || undefined,
+        contraparte: dados.contraparte || undefined,
+        valorCentavos: dados.valorCentavos,
+        vencimento: dados.vencimento,
+        idempotencyKey: `conta:${Date.now()}:${Math.floor(Math.random() * 100000)}`,
+      });
+      if (!resultado.ok) {
+        setErroFinanceiro(mensagemErro(resultado.error));
+        return;
+      }
+      setModalNova(false);
+      await carregarFinanceiro();
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  async function quitarConta(dados: { forma: FormaQuitacao; chave: string }) {
+    if (!contaQuitar) return;
+    setOcupado(true);
+    setErroFinanceiro('');
+    try {
+      const resultado = await ipcFinanceiro.quitar({
+        id: contaQuitar.id,
+        idempotencyKey: dados.chave,
+        valorCentavos: contaQuitar.valorCentavos,
+        formaPagamento: dados.forma,
+        operador: 'Dono',
+      });
+      if (!resultado.ok) {
+        setErroFinanceiro(mensagemErro(resultado.error));
+        return;
+      }
+      setContaQuitar(undefined);
+      await carregarFinanceiro();
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  async function cancelarConta(dados: { motivo: string }) {
+    if (!contaCancelar) return;
+    setOcupado(true);
+    setErroFinanceiro('');
+    try {
+      const resultado = await ipcFinanceiro.cancelar({
+        id: contaCancelar.id,
+        motivo: dados.motivo,
+        ator: 'Dono',
+      });
+      if (!resultado.ok) {
+        setErroFinanceiro(mensagemErro(resultado.error));
+        return;
+      }
+      setContaCancelar(undefined);
+      await carregarFinanceiro();
+    } finally {
+      setOcupado(false);
+    }
+  }
 
   async function reavaliar() {
     setOcupado(true);
@@ -300,6 +421,11 @@ export const AppGestao: React.FC = () => {
 
   const manual = status?.provider !== 'CLOUD_API';
 
+  const aPagar = contas.filter((c) => c.tipo === 'PAGAR');
+  const aReceber = contas.filter((c) => c.tipo === 'RECEBER');
+  const aPagarAbertas = contasAbertas.filter((c) => c.tipo === 'PAGAR');
+  const aReceberAbertas = contasAbertas.filter((c) => c.tipo === 'RECEBER');
+
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-slate-50 font-sans text-slate-900 antialiased">
       <aside className="flex h-full w-64 shrink-0 flex-col border-r border-slate-200 bg-white">
@@ -388,11 +514,30 @@ export const AppGestao: React.FC = () => {
         )}
 
         {rota === 'dashboard' && (
-          <EmBreve
-            titulo="Dashboard"
-            descricao="A visão rápida do dinheiro do empório chega na Spec 05."
+          <TelaDashboard
+            resumo={resumo}
+            proximas={proximas}
+            aPagar={aPagarAbertas}
+            aReceber={aReceberAbertas}
+            aoNovaConta={() => setModalNova(true)}
+            aoQuitar={(conta) => setContaQuitar(conta)}
+            aoCancelar={(conta) => setContaCancelar(conta)}
+            aoVerFinanceiro={() => navegar('financeiro')}
           />
         )}
+
+        {rota === 'financeiro' && (
+          <TelaFinanceiro
+            aPagar={aPagar}
+            aReceber={aReceber}
+            filtro={filtro}
+            aoMudarFiltro={(novo) => setFiltro(novo)}
+            aoNovaConta={() => setModalNova(true)}
+            aoQuitar={(conta) => setContaQuitar(conta)}
+            aoCancelar={(conta) => setContaCancelar(conta)}
+          />
+        )}
+
         {rota === 'produtos' && (
           <EmBreve titulo="Catálogo" descricao="O catálogo completo chega na Spec 05." />
         )}
@@ -408,13 +553,42 @@ export const AppGestao: React.FC = () => {
             descricao="A entrada de estoque por lote chega na Spec 05."
           />
         )}
-        {rota === 'financeiro' && (
-          <EmBreve
-            titulo="Financeiro"
-            descricao="Contas a pagar e a receber chegam na Spec 05."
-          />
-        )}
       </main>
+
+      <ModalNovaConta
+        aberto={modalNova}
+        ocupado={ocupado}
+        erroServidor={erroFinanceiro || undefined}
+        aoFechar={() => {
+          setModalNova(false);
+          setErroFinanceiro('');
+        }}
+        aoSalvar={(dados) => void salvarConta(dados)}
+      />
+
+      <ModalQuitarConta
+        aberto={Boolean(contaQuitar)}
+        conta={contaQuitar}
+        ocupado={ocupado}
+        erroServidor={erroFinanceiro || undefined}
+        aoFechar={() => {
+          setContaQuitar(undefined);
+          setErroFinanceiro('');
+        }}
+        aoSalvar={(dados) => void quitarConta(dados)}
+      />
+
+      <ModalCancelarConta
+        aberto={Boolean(contaCancelar)}
+        conta={contaCancelar}
+        ocupado={ocupado}
+        erroServidor={erroFinanceiro || undefined}
+        aoFechar={() => {
+          setContaCancelar(undefined);
+          setErroFinanceiro('');
+        }}
+        aoConfirmar={(dados) => void cancelarConta(dados)}
+      />
     </div>
   );
 };
