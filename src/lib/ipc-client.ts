@@ -21,6 +21,7 @@ import {
   type GestaoAbrirWhatsappReq,
   type GestaoWhatsappSalvarReq,
   type SalvarConfigReq,
+  type SalvarProdutoReq,
   type StatusOutbox,
 } from '../ipc-contract';
 import type { Result } from './result';
@@ -108,6 +109,12 @@ export const ipcPdv = {
 /* ── Gestão (usados pelo PDV quando necessário) ───────────────── */
 
 export const ipcGestao = {
+  produtosListar: () => call(IPC_GESTAO.produtosListar),
+  produtosSalvar: (req: { product: SalvarProdutoReq; ator: string }) =>
+    call(IPC_GESTAO.produtosSalvar, req),
+  produtosDesativar: (req: { id: string; ator: string }) =>
+    call(IPC_GESTAO.produtosDesativar, req),
+  produtosDetalhe: (req: { id: string }) => call(IPC_GESTAO.produtosDetalhe, req),
   configLer: () => call(IPC_GESTAO.configLer),
   configSalvar: (req: SalvarConfigReq) => call(IPC_GESTAO.configSalvar, req),
   alertasListar: () => call(IPC_GESTAO.alertasListar),

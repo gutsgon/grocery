@@ -27,6 +27,7 @@ import { mensagemErro } from '../../lib/erros';
 import { TelaAlertas } from './components/TelaAlertas';
 import { TelaOutbox } from './components/TelaOutbox';
 import { TelaConfiguracoes } from './components/TelaConfiguracoes';
+import { TelaProdutos } from './components/TelaProdutos';
 
 const NAV = [
   { id: 'dashboard', label: 'Dashboard', icon: Layout },
@@ -393,9 +394,7 @@ export const AppGestao: React.FC = () => {
             descricao="A visão rápida do dinheiro do empório chega na Spec 05."
           />
         )}
-        {rota === 'produtos' && (
-          <EmBreve titulo="Catálogo" descricao="O catálogo completo chega na Spec 05." />
-        )}
+        {rota === 'produtos' && <TelaProdutos />}
         {rota === 'lotes' && (
           <EmBreve
             titulo="Lotes & Validade"

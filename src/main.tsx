@@ -6,6 +6,9 @@
 
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+// Importa o Tailwind (tokens + utilitários). Sem esta linha o bundle sai
+// sem folha de estilo e o app renderiza como HTML puro.
+import './index.css';
 
 type WindowModule = { AppPDV?: React.ComponentType; AppGestao?: React.ComponentType };
 
