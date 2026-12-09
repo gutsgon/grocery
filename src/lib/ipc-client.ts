@@ -20,6 +20,7 @@ import {
   type GestaoResolverAlertaReq,
   type GestaoAbrirWhatsappReq,
   type GestaoWhatsappSalvarReq,
+  type SalvarConfigReq,
   type StatusOutbox,
 } from '../ipc-contract';
 import type { Result } from './result';
@@ -108,6 +109,7 @@ export const ipcPdv = {
 
 export const ipcGestao = {
   configLer: () => call(IPC_GESTAO.configLer),
+  configSalvar: (req: SalvarConfigReq) => call(IPC_GESTAO.configSalvar, req),
   alertasListar: () => call(IPC_GESTAO.alertasListar),
   alertasGerar: () => call(IPC_GESTAO.alertasGerar),
   /** Dispensa o alerta do dia ou ajusta o estoque (Spec 04 §3). */

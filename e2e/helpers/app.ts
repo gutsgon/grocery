@@ -23,6 +23,8 @@ export interface AppTeste {
   fechar: () => Promise<void>;
   consultar: <T>(sql: string, ...params: unknown[]) => T;
   listar: <T>(sql: string, ...params: unknown[]) => T[];
+  /** Executa um INSERT/UPDATE/DELETE no banco do app (WAL, multi-conexão). */
+  executar: (sql: string, ...params: unknown[]) => void;
 }
 
 export async function iniciarApp(): Promise<AppTeste> {
@@ -63,12 +65,23 @@ export async function iniciarApp(): Promise<AppTeste> {
     }
   };
 
+  const executar = (sql: string, ...params: unknown[]): void => {
+    const db = new Database(dbPath);
+    try {
+      db.pragma('busy_timeout = 5000');
+      db.prepare(sql).run(...params);
+    } finally {
+      db.close();
+    }
+  };
+
   return {
     app,
     page,
     dbPath,
     consultar,
     listar,
+    executar,
     fechar: async () => {
       await app.close();
     },
@@ -135,4 +148,36 @@ export async function buscarVendaParaEstorno(page: Page, numero: string) {
   await page.fill('#pdv-estorno-numero', numero);
   await page.click('[data-testid="buscar-venda-estorno"]');
   await page.waitForSelector('[data-testid="venda-estorno-numero"]');
+}
+
+/* ── Spec 04: janelas e datas ───────────────────────────────────── */
+
+/** Data local (YYYY-MM-DD) de hoje + N dias — base dos testes de validade. */
+export function hojeMais(dias: number): string {
+  const d = new Date();
+  d.setHours(12, 0, 0, 0);
+  d.setDate(d.getDate() + dias);
+  const mes = String(d.getMonth() + 1).padStart(2, '0');
+  const dia = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${mes}-${dia}`;
+}
+
+/**
+ * Abre a janela Gestão a partir do PDV e devolve a `Page` da Gestão.
+ *
+ * Usa a mesma API do preload que o botão "Gestão" usa — sem `any` explícito
+ * no teste (o global é declarado em `src/lib/ipc-client.ts`).
+ */
+export async function abrirJanelaGestao(
+  app: ElectronApplication,
+  pdvPage: Page,
+  rota?: string
+): Promise<Page> {
+  const [, gestao] = await Promise.all([
+    pdvPage.evaluate((destino) => window.electronAPI?.openGestao(destino), rota),
+    app.waitForEvent('window'),
+  ]);
+  await gestao.waitForLoadState('domcontentloaded');
+  await gestao.waitForSelector('[data-testid="nav-alertas"]', { timeout: 30_000 });
+  return gestao;
 }

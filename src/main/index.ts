@@ -53,11 +53,16 @@ function createWindow(type: WindowType = 'pdv', rota = ''): BrowserWindow {
   const isDev = process.env.NODE_ENV === 'development';
 
   if (isDev) {
-    win.loadURL(`http://localhost:3000?window=${type}`);
+    const query = rota ? `&rota=${encodeURIComponent(rota)}` : '';
+    win.loadURL(`http://localhost:3000?window=${type}${query}`);
   } else {
     // `__dirname` = <app>/dist-electron → renderer em <app>/dist (empacotado ou não)
+    // A rota inicial vem na query (?window=gestao&rota=alertas) para que a
+    // tela certain já esteja aberta quando o renderer carregar.
     const indexPath = path.join(__dirname, '..', 'dist', 'index.html');
-    win.loadFile(indexPath, { query: { window: type } });
+    const query: Record<string, string> = { window: type };
+    if (rota) query.rota = rota;
+    win.loadFile(indexPath, { query });
   }
 
   win.once('ready-to-show', () => {

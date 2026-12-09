@@ -21,12 +21,12 @@ import type {
   GestaoWhatsappStatus,
   StatusOutbox,
 } from '../../ipc-contract';
-import type { WhatsAppOutboxItem } from '../../types';
+import type { ShopSettings, WhatsAppOutboxItem } from '../../types';
 import { ipcGestao, ouvirDataChanged, ouvirNavegar } from '../../lib/ipc-client';
 import { mensagemErro } from '../../lib/erros';
 import { TelaAlertas } from './components/TelaAlertas';
 import { TelaOutbox } from './components/TelaOutbox';
-import { TelaConfigWhatsApp } from './components/TelaConfigWhatsApp';
+import { TelaConfiguracoes } from './components/TelaConfiguracoes';
 
 const NAV = [
   { id: 'dashboard', label: 'Dashboard', icon: Layout },
@@ -63,6 +63,7 @@ export const AppGestao: React.FC = () => {
   const [alertas, setAlertas] = React.useState<AlertaListado[]>([]);
   const [outbox, setOutbox] = React.useState<WhatsAppOutboxItem[]>([]);
   const [status, setStatus] = React.useState<GestaoWhatsappStatus | undefined>(undefined);
+  const [config, setConfig] = React.useState<ShopSettings | undefined>(undefined);
   const [ocupado, setOcupado] = React.useState(false);
   const [erro, setErro] = React.useState('');
   const [aviso, setAviso] = React.useState('');
@@ -73,6 +74,16 @@ export const AppGestao: React.FC = () => {
     const aoMudarHash = () => setRota(rotaDoHash());
     window.addEventListener('hashchange', aoMudarHash);
     return () => window.removeEventListener('hashchange', aoMudarHash);
+  }, []);
+
+  // Rota inicial:?rota=alertas (o main abre a Gestão já na tela pedida).
+  React.useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const inicial = params.get('rota');
+    if (inicial && ROTAS_VALIDAS.has(inicial)) {
+      window.location.hash = `#/${inicial}`;
+      setRota(inicial as Rota);
+    }
   }, []);
 
   React.useEffect(() => {
@@ -104,9 +115,13 @@ export const AppGestao: React.FC = () => {
   }, []);
 
   const carregarStatus = React.useCallback(async () => {
-    const resultado = await ipcGestao.whatsappStatus();
+    const [resultado, resultadoConfig] = await Promise.all([
+      ipcGestao.whatsappStatus(),
+      ipcGestao.configLer(),
+    ]);
     if (resultado.ok) setStatus(resultado.data);
     else setErro(mensagemErro(resultado.error));
+    if (resultadoConfig.ok) setConfig(resultadoConfig.data);
   }, []);
 
   React.useEffect(() => {
@@ -250,7 +265,32 @@ export const AppGestao: React.FC = () => {
         return;
       }
       setStatus(resultado.data);
-      setAviso('Configuração salva.');
+      setAviso('Configuração do WhatsApp salva.');
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  async function salvarAlertas(dados: {
+    alertaValidadeDiasPadrao: number;
+    estoqueBaixoPadrao: number;
+  }) {
+    setOcupado(true);
+    setErro('');
+    setAviso('');
+    try {
+      const resultado = await ipcGestao.configSalvar({
+        nomeLoja: config?.nomeLoja ?? 'Empório',
+        alertaValidadeDiasPadrao: dados.alertaValidadeDiasPadrao,
+        estoqueBaixoPadrao: dados.estoqueBaixoPadrao,
+      });
+      if (!resultado.ok) {
+        setErro(mensagemErro(resultado.error));
+        return;
+      }
+      setConfig(resultado.data);
+      setAviso('Regra de alertas salva.');
+      await carregarAlertas();
     } finally {
       setOcupado(false);
     }
@@ -336,12 +376,14 @@ export const AppGestao: React.FC = () => {
         )}
 
         {rota === 'config' && (
-          <TelaConfigWhatsApp
+          <TelaConfiguracoes
             status={status}
+            config={config}
             ocupado={ocupado}
             erro={erro || undefined}
             aviso={aviso || undefined}
-            aoSalvar={(dados) => void salvarWhatsapp(dados)}
+            aoSalvarWhatsapp={(dados) => void salvarWhatsapp(dados)}
+            aoSalvarAlertas={(dados) => void salvarAlertas(dados)}
           />
         )}
 
