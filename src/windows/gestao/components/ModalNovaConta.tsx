@@ -120,7 +120,14 @@ export const ModalNovaConta: React.FC<ModalNovaContaProps> = ({
           <Botao onClick={aoFechar} disabled={ocupado}>
             Cancelar
           </Botao>
-          <Botao variante="primario" onClick={salvar} disabled={ocupado} data-testid="salvar-conta">
+          <Botao
+            variante="primario"
+            type="submit"
+            form="form-conta"
+            onClick={salvar}
+            disabled={ocupado}
+            data-testid="salvar-conta"
+          >
             <Save className="h-5 w-5" aria-hidden="true" />
             Salvar conta
           </Botao>
@@ -128,6 +135,7 @@ export const ModalNovaConta: React.FC<ModalNovaContaProps> = ({
       }
     >
       <form
+        id="form-conta"
         className="flex flex-col gap-4"
         onSubmit={(e) => {
           e.preventDefault();
@@ -180,6 +188,7 @@ export const ModalNovaConta: React.FC<ModalNovaContaProps> = ({
             onChange={(e) => setDescricao(e.target.value)}
             placeholder="Ex.: Aluguel da loja"
             data-testid="conta-descricao"
+            data-foco-inicial
             aria-invalid={Boolean(erros.descricao)}
             aria-describedby={erros.descricao ? 'erro-descricao' : undefined}
             className="min-h-[48px] rounded-xl border-2 border-slate-300 px-4 text-[18px] focus:border-emerald-600 focus:outline-none focus-visible:ring-4 focus-visible:ring-emerald-300"

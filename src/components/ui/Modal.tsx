@@ -42,9 +42,14 @@ export const Modal: React.FC<ModalProps> = ({
   React.useEffect(() => {
     if (!aberto) return;
     const anterior = document.activeElement as HTMLElement | null;
-    const focoInicial = containerRef.current?.querySelector<HTMLElement>(
-      '[data-foco-inicial], button, input, select, textarea, [tabindex]:not([tabindex="-1"])'
-    );
+    // `data-foco-inicial` tem PRIORIDADE sobre o primeiro focável: quem
+    // abre o modal decide onde o foco começa (ex.: o primeiro campo do
+    // formulário, e não o botão "Cancelar" do rodapé).
+    const focoInicial =
+      containerRef.current?.querySelector<HTMLElement>('[data-foco-inicial]') ??
+      containerRef.current?.querySelector<HTMLElement>(
+        'button, input, select, textarea, [tabindex]:not([tabindex="-1"])'
+      );
     focoInicial?.focus();
 
     function aoTeclar(event: KeyboardEvent) {
