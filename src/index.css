@@ -2,6 +2,23 @@
 
 @variant dark (.dark &);
 
+/**
+ * Paleta do Empório (Spec 05 §3): verde/terracota sobre neutro claro.
+ * O terracotta é a cor de destaque do "A pagar" (a polaridade do dashboard).
+ */
+@theme {
+  --color-terracotta-50: oklch(97.7% 0.014 40.2);
+  --color-terracotta-100: oklch(93.8% 0.032 40.6);
+  --color-terracotta-200: oklch(88.3% 0.055 40.4);
+  --color-terracotta-300: oklch(80.6% 0.086 39.4);
+  --color-terracotta-400: oklch(70.9% 0.117 38.3);
+  --color-terracotta-500: oklch(62.4% 0.13 37.6);
+  --color-terracotta-600: oklch(52.6% 0.118 37.1);
+  --color-terracotta-700: oklch(44.4% 0.097 36.5);
+  --color-terracotta-800: oklch(37.3% 0.078 36.1);
+  --color-terracotta-900: oklch(30.9% 0.061 35.8);
+}
+
 :root, html {
   color-scheme: light !important;
 }
