@@ -200,7 +200,6 @@ export const ModalProduto: React.FC<ModalProdutoProps> = ({
             variante="primario"
             type="submit"
             form="form-produto"
-            onClick={salvar}
             disabled={ocupado}
             data-testid="salvar-produto"
           >
@@ -366,7 +365,7 @@ export const ModalProduto: React.FC<ModalProdutoProps> = ({
 
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="flex flex-col gap-1">
-            <span className="text-[17px] font-semibold text-slate-800">Estoque mínimo</span>
+            <span className="text-[17px] font-semibold text-slate-800">Estoque mínimo ({tipoVenda === 'G' ? 'gramas' : 'unidades'})</span>
             <input
               ref={refEstoqueMinimo}
               type="number"
@@ -383,7 +382,7 @@ export const ModalProduto: React.FC<ModalProdutoProps> = ({
                 {erros.estoqueMinimo}
               </span>
             )}
-            <span className="text-[15px] text-slate-500">Abaixo disso, gera alerta.</span>
+            <span className="text-[15px] text-slate-500">{tipoVenda === 'G' ? 'Informe o limite em gramas (ex.: 500 = 500 g).' : 'Informe o limite em unidades.'} Abaixo disso, gera alerta.</span>
           </label>
 
           <label className="flex flex-col gap-1">

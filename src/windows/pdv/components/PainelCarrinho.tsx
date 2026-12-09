@@ -82,13 +82,22 @@ export const PainelCarrinho: React.FC<PainelCarrinhoProps> = ({
 }) => {
   const [descontoTexto, setDescontoTexto] = React.useState('');
   const [recebidoTexto, setRecebidoTexto] = React.useState('');
+  const recebidoAnteriorRef = React.useRef(recebidoCentavos);
 
   React.useEffect(() => {
     setDescontoTexto(descontoCentavos > 0 ? (descontoCentavos / 100).toFixed(2).replace('.', ',') : '');
   }, [descontoCentavos]);
 
   React.useEffect(() => {
-    setRecebidoTexto(recebidoCentavos > 0 ? (recebidoCentavos / 100).toFixed(2).replace('.', ',') : '');
+    // Sincroniza apenas mudanças externas (ex.: abrir venda em edição/reset).
+    // Durante a digitação, a ref é atualizada junto com o valor para não
+    // reformatar o texto nem deslocar o cursor a cada tecla.
+    if (recebidoAnteriorRef.current !== recebidoCentavos) {
+      recebidoAnteriorRef.current = recebidoCentavos;
+      setRecebidoTexto(
+        recebidoCentavos > 0 ? (recebidoCentavos / 100).toFixed(2).replace('.', ',') : ''
+      );
+    }
   }, [recebidoCentavos]);
 
   const semItens = carrinho.length === 0;
@@ -249,11 +258,22 @@ export const PainelCarrinho: React.FC<PainelCarrinhoProps> = ({
                 inputMode="decimal"
                 value={recebidoTexto}
                 onChange={(e) => {
-                  setRecebidoTexto(e.target.value);
-                  const centavos = parseBRL(e.target.value);
-                  aoMudarRecebido(centavos === null ? 0 : Math.max(0, centavos));
+                  const texto = e.target.value;
+                  setRecebidoTexto(texto);
+                  const centavos = parseBRL(texto);
+                  const novoValor = centavos === null ? 0 : Math.max(0, centavos);
+                  recebidoAnteriorRef.current = novoValor;
+                  aoMudarRecebido(novoValor);
                 }}
-                placeholder="0,00"
+                onBlur={() => {
+                  const centavos = parseBRL(recebidoTexto);
+                  if (centavos !== null && centavos >= 0) {
+                    setRecebidoTexto((centavos / 100).toFixed(2).replace('.', ','));
+                  }
+                }}
+                data-testid="pdv-recebido"
+                aria-label="Valor recebido em reais"
+                placeholder="15,00"
                 className="mt-1 min-h-[44px] w-full rounded-lg border-2 border-slate-300 bg-white px-3 text-[20px] tabular-nums focus:border-emerald-600 focus:outline-none focus-visible:ring-4 focus-visible:ring-emerald-200"
               />
             </label>

@@ -467,6 +467,7 @@ describe('Relatórios mínimos de vendas (Spec 05 §5)', () => {
           idempotencyKey: 'venda-dinheiro',
           itens: [itemUN(produtoId, 'Chá', 2, 1200)],
           formaPagamento: 'DINHEIRO',
+          recebidoCentavos: 2400,
           operador: 'Atendente',
         })
       );

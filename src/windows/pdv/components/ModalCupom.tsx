@@ -29,6 +29,8 @@ export const ModalCupom: React.FC<ModalCupomProps> = ({
   onFechar,
   aoImprimir,
 }) => {
+  const [larguraPapel, setLarguraPapel] = React.useState<'58' | '80'>('80');
+
   if (!venda) return null;
 
   return (
@@ -49,7 +51,25 @@ export const ModalCupom: React.FC<ModalCupomProps> = ({
         </>
       }
     >
-      <div className="printable-area rounded-xl border-2 border-slate-200 bg-white p-5" data-testid="cupom">
+      <div className="no-print mb-3 flex flex-wrap items-center gap-2 text-[15px]">
+        <span className="font-semibold text-slate-700">Largura da bobina:</span>
+        <button
+          type="button"
+          onClick={() => setLarguraPapel('58')}
+          aria-pressed={larguraPapel === '58'}
+          data-testid="cupom-papel-58"
+          className={`min-h-[40px] rounded-lg border-2 px-3 font-semibold ${larguraPapel === '58' ? 'border-emerald-700 bg-emerald-700 text-white' : 'border-slate-300 bg-white text-slate-800'}`}
+        >58 mm</button>
+        <button
+          type="button"
+          onClick={() => setLarguraPapel('80')}
+          aria-pressed={larguraPapel === '80'}
+          data-testid="cupom-papel-80"
+          className={`min-h-[40px] rounded-lg border-2 px-3 font-semibold ${larguraPapel === '80' ? 'border-emerald-700 bg-emerald-700 text-white' : 'border-slate-300 bg-white text-slate-800'}`}
+        >80 mm</button>
+        <span className="text-slate-500">Selecione a largura compatível com a impressora térmica do Windows.</span>
+      </div>
+      <div className={`printable-area print-paper-${larguraPapel} rounded-xl border-2 border-slate-200 bg-white p-5`} data-testid="cupom">
         <header className="text-center">
           <p className="text-[24px] font-black uppercase tracking-wide text-slate-900">
             {config?.nomeLoja ?? 'Empório'}
@@ -108,17 +128,21 @@ export const ModalCupom: React.FC<ModalCupomProps> = ({
                     : 'Fiado'}
             </dd>
           </div>
+          <div className="flex items-center justify-between text-slate-700">
+            <dt>Recebido</dt>
+            <dd className="tabular-nums">{formatBRL(venda.recebidoCentavos)}</dd>
+          </div>
           {venda.formaPagamento === 'DINHEIRO' && (
-            <>
-              <div className="flex items-center justify-between text-slate-700">
-                <dt>Recebido</dt>
-                <dd className="tabular-nums">{formatBRL(venda.recebidoCentavos)}</dd>
-              </div>
-              <div className="flex items-center justify-between text-slate-700">
-                <dt>Troco</dt>
-                <dd className="tabular-nums">{formatBRL(venda.trocoCentavos)}</dd>
-              </div>
-            </>
+            <div className="flex items-center justify-between text-slate-700">
+              <dt>Troco</dt>
+              <dd className="tabular-nums">{formatBRL(venda.trocoCentavos)}</dd>
+            </div>
+          )}
+          {venda.formaPagamento === 'FIADO' && (
+            <div className="flex items-center justify-between text-amber-800">
+              <dt>Saldo em aberto</dt>
+              <dd className="tabular-nums">{formatBRL(venda.totalCentavos - venda.recebidoCentavos)}</dd>
+            </div>
           )}
           {venda.clienteNome && (
             <div className="flex items-center justify-between text-slate-700">

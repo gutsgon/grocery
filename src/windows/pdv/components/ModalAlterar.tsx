@@ -6,7 +6,7 @@
  */
 
 import React, { useState } from 'react';
-import { Search } from 'lucide-react';
+import { Search, Printer } from 'lucide-react';
 import { Modal } from '../../../components/ui/Modal';
 import { Botao } from '../../../components/ui/Botao';
 import type { Sale } from '../../../types';
@@ -19,6 +19,7 @@ export interface ModalAlterarProps {
   onFechar: () => void;
   aoBuscarPorNumero: (numero: string) => void;
   aoEscolherVenda: (venda: Sale) => void;
+  aoReimprimir: (venda: Sale) => void;
 }
 
 export const ModalAlterar: React.FC<ModalAlterarProps> = ({
@@ -28,6 +29,7 @@ export const ModalAlterar: React.FC<ModalAlterarProps> = ({
   onFechar,
   aoBuscarPorNumero,
   aoEscolherVenda,
+  aoReimprimir,
 }) => {
   const [numero, setNumero] = useState('');
 
@@ -85,15 +87,15 @@ export const ModalAlterar: React.FC<ModalAlterarProps> = ({
 
       <ul className="mt-2 divide-y divide-slate-200">
         {vendas.map((venda) => (
-          <li key={venda.id}>
+          <li key={venda.id} className="flex min-h-[64px] items-center gap-2 px-2 py-2">
             <button
               type="button"
               onClick={() => aoEscolherVenda(venda)}
               data-testid="venda-recente"
               data-numero={venda.numero}
-              className="flex min-h-[56px] w-full items-center justify-between gap-3 px-2 py-2 text-left hover:bg-slate-50 focus:outline-none focus-visible:ring-4 focus-visible:ring-emerald-300"
+              className="flex min-w-0 flex-1 items-center justify-between gap-3 rounded-lg py-2 text-left hover:bg-slate-50 focus:outline-none focus-visible:ring-4 focus-visible:ring-emerald-300"
             >
-              <span>
+              <span className="min-w-0">
                 <span className="block text-[20px] font-bold tabular-nums text-slate-900">
                   {venda.numero}
                 </span>
@@ -101,10 +103,19 @@ export const ModalAlterar: React.FC<ModalAlterarProps> = ({
                   {formatDateTimeBR(venda.criadoEm)} · {venda.status === 'CONFIRMADA' ? 'confirmada' : venda.status === 'CANCELADA' ? 'cancelada' : 'estorno parcial'}
                 </span>
               </span>
-              <span className="text-[20px] font-bold tabular-nums text-slate-900">
+              <span className="shrink-0 text-[20px] font-bold tabular-nums text-slate-900">
                 {formatBRL(venda.totalCentavos)}
               </span>
             </button>
+            <Botao
+              variante="secundario"
+              onClick={() => aoReimprimir(venda)}
+              data-testid="venda-recente-imprimir"
+              aria-label={`Imprimir comprovante da venda ${venda.numero}`}
+            >
+              <Printer className="h-5 w-5" aria-hidden="true" />
+              Comprovante
+            </Botao>
           </li>
         ))}
       </ul>

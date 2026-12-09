@@ -88,6 +88,7 @@ test('2. F2 repetido / duplo clique cria apenas 1 venda', async () => {
 
   await abrirCaixa(page);
   await adicionarUnidade(page, CHA, 1);
+  await escolherPagamento(page, 'PIX');
 
   const botao = page.getByTestId('confirmar-venda');
   await expect(botao).toBeEnabled();
@@ -176,6 +177,7 @@ test('4. estorno parcial de 1 de 3 UN: status, valor devolvido e erro amigável'
 
   await abrirCaixa(page);
   await adicionarUnidade(page, CHA, 3);
+  await escolherPagamento(page, 'PIX');
   await confirmarComF2(page);
   await fecharCupom(page);
 
@@ -230,13 +232,33 @@ test('5. cancela venda em dinheiro: movimento de estorno no caixa', async () => 
   await abrirCaixa(page);
   await adicionarUnidade(page, CHA, 1);
   await escolherPagamento(page, 'Dinheiro');
+
+  // Não pode finalizar dinheiro sem registrar o valor recebido.
   await confirmarComF2(page);
+  await expect(page.getByText('Informe quanto o cliente entregou antes de confirmar a venda.')).toBeVisible();
+
+  // Digitação sequencial deve preservar "15" até sair do campo; não pode
+  // transformar cada tecla em centavos e reposicionar o cursor.
+  const recebido = page.getByTestId('pdv-recebido');
+  await recebido.fill('');
+  await recebido.pressSequentially('15');
+  await expect(recebido).toHaveValue('15');
+  await page.getByTestId('confirmar-venda').click(); // blur formata para 15,00 e confirma
+  await expect(page.getByTestId('cupom')).toBeVisible();
   await fecharCupom(page);
 
-  const venda = app.consultar<{ id: string; numero: string; total_centavos: number }>(
-    'SELECT id, numero, total_centavos FROM sales ORDER BY criado_em DESC LIMIT 1'
+  const venda = app.consultar<{
+    id: string;
+    numero: string;
+    total_centavos: number;
+    recebido_centavos: number;
+    troco_centavos: number;
+  }>(
+    'SELECT id, numero, total_centavos, recebido_centavos, troco_centavos FROM sales ORDER BY criado_em DESC LIMIT 1'
   );
   expect(venda.total_centavos).toBe(1200);
+  expect(venda.recebido_centavos).toBe(1500);
+  expect(venda.troco_centavos).toBe(300);
 
   const movimentoVenda = app.consultar<{ tipo: string; valor_centavos: number }>(
     'SELECT tipo, valor_centavos FROM cash_movements WHERE sale_id = ? AND tipo = ?',
@@ -306,7 +328,10 @@ test('7. fluxo completo pelo teclado, sem perder o foco', async () => {
   // O foco volta para o campo de busca
   await expect(page.locator('#pdv-busca')).toBeFocused();
 
-  // F2 confirma a venda
+  // PIX é confirmado no fluxo de teclado; o teste de dinheiro com recebido
+  // obrigatório está coberto no cenário 5.
+  await escolherPagamento(page, 'PIX');
+  await page.locator('#pdv-busca').focus();
   await confirmarComF2(page);
   await expect(page.getByTestId('cupom')).toBeVisible();
 
@@ -316,4 +341,29 @@ test('7. fluxo completo pelo teclado, sem perder o foco', async () => {
   await expect(page.locator('#pdv-busca')).toBeFocused();
 
   expect(app.listar('SELECT id FROM sales')).toHaveLength(1);
+});
+
+test('8. reimprime comprovante de uma venda recente em bobina 58 ou 80 mm', async () => {
+  const { page } = app;
+
+  await adicionarUnidade(page, CHA, 1);
+  await escolherPagamento(page, 'PIX');
+  await confirmarComF2(page);
+  await expect(page.getByTestId('cupom')).toBeVisible();
+  await fecharCupom(page);
+
+  await page.keyboard.press('F4');
+  await expect(page.getByRole('heading', { name: 'Alterar venda' })).toBeVisible();
+  await page.getByTestId('venda-recente-imprimir').first().click();
+
+  await expect(page.getByTestId('cupom')).toBeVisible();
+  await expect(page.getByTestId('cupom')).toContainText(CHA);
+  await page.getByTestId('cupom-papel-58').click();
+  await expect(page.getByTestId('cupom')).toHaveClass(/print-paper-58/);
+  await page.getByTestId('cupom-papel-80').click();
+  await expect(page.getByTestId('cupom')).toHaveClass(/print-paper-80/);
+  await fecharCupom(page);
+
+  const vendas = app.consultar<{ total: number }>('SELECT COUNT(*) AS total FROM sales');
+  expect(vendas.total).toBe(1);
 });

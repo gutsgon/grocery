@@ -160,7 +160,7 @@ export function gerarAlertas(
       const mensagem = `Estoque baixo: ${p.nome} — ${formatarQuantidade(
         p.tipo_venda,
         p.estoque_atual
-      )} (mín. ${minimo}).`;
+      )} (mín. ${formatarQuantidade(p.tipo_venda, minimo)}).`;
 
       const info = d
         .prepare(
@@ -277,7 +277,7 @@ export function listarAlertas(): AlertaListado[] {
   // Estoque baixo
   const baixo = db
     .prepare(
-      `SELECT id, nome, estoque_atual, estoque_minimo
+      `SELECT id, nome, tipo_venda, estoque_atual, estoque_minimo
        FROM products
        WHERE ativo = 1
          AND estoque_atual <= COALESCE(estoque_minimo, ?)`
@@ -285,6 +285,7 @@ export function listarAlertas(): AlertaListado[] {
     .all(estoqueBaixoPadrao) as Array<{
     id: string;
     nome: string;
+    tipo_venda: TipoProduto;
     estoque_atual: number;
     estoque_minimo?: number | null;
   }>;
@@ -295,6 +296,7 @@ export function listarAlertas(): AlertaListado[] {
       tipo: 'ESTOQUE_BAIXO',
       produtoId: p.id,
       produtoNome: p.nome,
+      tipoVenda: p.tipo_venda,
       quantidade: p.estoque_atual,
       quantidadeMinima: p.estoque_minimo ?? estoqueBaixoPadrao,
       dedupeKey,
@@ -305,7 +307,7 @@ export function listarAlertas(): AlertaListado[] {
   // Validade próxima/vencida
   const lotes = db
     .prepare(
-      `SELECT p.id AS produto_id, p.nome AS produto_nome, p.alerta_validade_dias,
+      `SELECT p.id AS produto_id, p.nome AS produto_nome, p.tipo_venda, p.alerta_validade_dias,
               b.id AS batch_id, b.codigo_lote, b.quantidade_atual, b.validade
        FROM product_batches b
        JOIN products p ON p.id = b.product_id
@@ -314,6 +316,7 @@ export function listarAlertas(): AlertaListado[] {
     .all() as Array<{
     produto_id: string;
     produto_nome: string;
+    tipo_venda: TipoProduto;
     alerta_validade_dias?: number | null;
     batch_id: string;
     codigo_lote: string;
@@ -337,6 +340,7 @@ export function listarAlertas(): AlertaListado[] {
       tipo,
       produtoId: l.produto_id,
       produtoNome: l.produto_nome,
+      tipoVenda: l.tipo_venda,
       lote: l.codigo_lote,
       loteId: l.batch_id,
       validade: l.validade,

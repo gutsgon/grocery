@@ -53,9 +53,9 @@ function descricaoValidade(alerta: AlertaListado): string {
 }
 
 function textoQuantidade(alerta: AlertaListado): string {
-  return alerta.tipo === 'ESTOQUE_BAIXO'
-    ? `${alerta.quantidade} un`
-    : formatGramas(alerta.quantidade);
+  return alerta.tipoVenda === 'G'
+    ? formatGramas(alerta.quantidade)
+    : `${alerta.quantidade} un`;
 }
 
 function CartaoAlerta({
@@ -110,7 +110,7 @@ function CartaoAlerta({
               <>
                 <span className="font-semibold">Estoque baixo:</span> {textoQuantidade(alerta)}
                 {typeof alerta.quantidadeMinima === 'number' && (
-                  <> (mínimo {alerta.quantidadeMinima})</>
+                  <> (mínimo {alerta.tipoVenda === 'G' ? formatGramas(alerta.quantidadeMinima) : `${alerta.quantidadeMinima} un`})</>
                 )}
               </>
             ) : (

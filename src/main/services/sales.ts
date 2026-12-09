@@ -501,8 +501,10 @@ export function confirmarVenda(input: ConfirmarVendaInput): Result<Sale> {
 
       const recebido =
         input.formaPagamento === 'DINHEIRO'
-          ? Math.trunc(input.recebidoCentavos ?? total)
-          : total;
+          ? Math.trunc(input.recebidoCentavos ?? 0)
+          : input.formaPagamento === 'FIADO'
+            ? 0
+            : total;
 
       if (input.formaPagamento === 'DINHEIRO' && recebido < total) {
         return fail('VALIDACAO', 'Valor recebido é menor que o total da venda');
@@ -774,7 +776,11 @@ export function alterarVenda(input: AlterarVendaInput): Result<Sale> {
       if (divergencia) return divergencia;
 
       const recebido =
-        input.formaPagamento === 'DINHEIRO' ? Math.trunc(input.recebidoCentavos ?? total) : total;
+        input.formaPagamento === 'DINHEIRO'
+          ? Math.trunc(input.recebidoCentavos ?? 0)
+          : input.formaPagamento === 'FIADO'
+            ? 0
+            : total;
       if (input.formaPagamento === 'DINHEIRO' && recebido < total) {
         return fail('VALIDACAO', 'Valor recebido é menor que o total da venda');
       }

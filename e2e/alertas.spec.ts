@@ -26,11 +26,16 @@ test.describe('Spec 04 — Alertas e fila do WhatsApp', () => {
       hojeMais(2)
     );
     app.executar("UPDATE products SET estoque_atual = 1 WHERE id = 'prd-cafe'");
+    const granel = app.consultar<{ id: string }>(
+      'SELECT id FROM products WHERE nome = ?', 'Canela em Pó (granel)'
+    );
+    app.executar('UPDATE product_batches SET quantidade_atual = 250 WHERE product_id = ?', granel.id);
+    app.executar('UPDATE products SET estoque_atual = 250, estoque_minimo = 500 WHERE id = ?', granel.id);
 
     const gestao = await abrirJanelaGestao(app.app, app.page, 'alertas');
     await gestao.click('[data-testid="alertas-reavaliar"]');
 
-    await expect(gestao.getByTestId('alerta-item')).toHaveCount(2);
+    await expect(gestao.getByTestId('alerta-item')).toHaveCount(3);
 
     const validade = gestao.locator('[data-testid="alerta-item"][data-tipo="VALIDADE_PROXIMA"]');
     await expect(validade).toHaveCount(1);
@@ -39,9 +44,11 @@ test.describe('Spec 04 — Alertas e fila do WhatsApp', () => {
     await expect(validade).toContainText('Vence em 2 dia(s)');
 
     const baixo = gestao.locator('[data-testid="alerta-item"][data-tipo="ESTOQUE_BAIXO"]');
-    await expect(baixo).toHaveCount(1);
-    await expect(baixo).toContainText('Café Moído 250g');
-    await expect(baixo).toContainText('Estoque baixo');
+    await expect(baixo).toHaveCount(2);
+    await expect(baixo.filter({ hasText: 'Café Moído 250g' })).toContainText('Estoque baixo');
+    const baixoGranel = baixo.filter({ hasText: 'Canela em Pó (granel)' });
+    await expect(baixoGranel).toContainText('250 g');
+    await expect(baixoGranel).toContainText('mínimo 500 g');
   });
 
   test('2. reavaliar não duplica alertas (dedupe por dia)', async () => {

@@ -334,3 +334,21 @@
 - **Decisão:** editar um produto não altera `estoque_atual`. Produto UN sem lotes pode receber entrada direta; produto com lotes e todo produto G devem endereçar a entrada a um lote. Para G, lote novo exige validade ou o código explícito `SEM-VALIDADE`. Produto G não pode ser criado com estoque inicial positivo sem lote.
 - **Motivo:** Spec 02 §2, §7.2 e §10 — o ledger `stock_movements` é a fonte da verdade, estoque materializado é atualizado na mesma transação e G é controlado por gramas/lotes. Evita saldo G sem lote, que não poderia ser baixado de forma FEFO consistente.
 - **Decisão complementar:** o custo digitado ao criar lote é convertido de BRL para centavos; custo de lote existente permanece inalterado ao receber mais quantidade. Após sucesso, o formulário limpa a quantidade para reduzir duplicidade operacional. Ajustes de estoque de alerta para produto G sem lote conhecido criam um lote explícito `SEM-VALIDADE`, para que o saldo continue baixável pelo FEFO.
+
+## 2026-12-09 — Spec 06 (PDV, recebimento, alertas e comprovantes)
+
+### D-038 — Unidade de estoque é determinada pelo tipo de venda
+- **Decisão:** `estoque_minimo` é armazenado em unidade-base: unidades para UN e gramas para G. Alertas, telas e mensagens devem exibir quantidade atual e mínimo com a unidade do produto.
+- **Motivo:** o estoque G já é armazenado em gramas inteiras; apresentar o mínimo sem unidade ou como "un" causa interpretação incorreta.
+
+### D-039 — Recebido representa o dinheiro realmente recebido
+- **Decisão:** dinheiro exige recebido explícito >= total; PIX/cartão registram o valor aprovado (no fluxo manual atual, o operador confirma o total recebido); FIADO registra zero e cria conta a receber.
+- **Motivo:** o campo não pode ser preenchido implicitamente como total quando vazio, nem registrar fiado como dinheiro recebido.
+
+### D-040 — Comprovante térmico não substitui documento fiscal
+- **Decisão:** comprovante por venda com impressão 58/80 mm é não fiscal. NFC-e/NF-e exige integração fiscal separada.
+- **Motivo:** evitar que o sistema apresente recibo interno como nota fiscal válida.
+
+### D-041 — Terminal de pagamento depende do modelo e adquirente
+- **Decisão:** nenhuma integração será implementada por suposição. Antes, identificar marca/adquirente, modelo e modalidade do terminal; integrar somente por SDK/API oficial e confirmar venda apenas após aprovação.
+- **Motivo:** fluxo de POS Android, SmartPOS e TEF/pinpad de PC são diferentes e incompatíveis entre si sem integração específica.

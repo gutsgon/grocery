@@ -121,6 +121,8 @@ export interface AlertaListado {
   tipo: TipoAlerta;
   produtoId: string;
   produtoNome: string;
+  /** Unidade-base do estoque: UN ou G (gramas). */
+  tipoVenda: TipoVenda;
   /** Código do lote (apenas em alertas de validade). */
   lote?: string;
   /** Id do lote (apenas em alertas de validade). */

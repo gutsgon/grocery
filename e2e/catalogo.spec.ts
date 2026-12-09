@@ -438,7 +438,18 @@ test.describe('Spec 05 — Catálogo, lotes e relatórios', () => {
   });
 });
 
-test('16. produto cadastrado por código de barras é reconhecido e vendido no PDV', async () => {
+test.describe('Regressões finais do PDV e navegação da Gestão', () => {
+  let app: AppTeste;
+
+  test.beforeEach(async () => {
+    app = await iniciarApp();
+  });
+
+  test.afterEach(async () => {
+    await app.fechar();
+  });
+
+  test('16. produto cadastrado por código de barras é reconhecido e vendido no PDV', async () => {
   const gestao = await abrirJanelaGestao(app.app, app.page, 'produtos');
 
   await gestao.click('[data-testid="catalogo-novo-produto"]');
@@ -454,6 +465,7 @@ test('16. produto cadastrado por código de barras é reconhecido e vendido no P
   await app.page.keyboard.press('Enter');
   await expect(app.page.locator('[data-testid="item-carrinho"]')).toContainText('Biscoito da Apresentação');
   await expect(app.page.getByTestId('total-venda')).toHaveText('R$ 7,50');
+  await escolherPagamento(app.page, 'PIX');
 
   await app.page.keyboard.press('F2');
   await expect(app.page.getByTestId('cupom')).toBeVisible();
@@ -467,4 +479,40 @@ test('16. produto cadastrado por código de barras é reconhecido e vendido no P
   expect(app.consultar<{ estoque_atual: number }>(
     'SELECT estoque_atual FROM products WHERE codigo_barras = ?', '7899876543210'
   ).estoque_atual).toBe(7);
+});
+
+test('17. Gestão continua navegável após cadastrar e editar produto', async () => {
+  const gestao = await abrirJanelaGestao(app.app, app.page, 'produtos');
+
+  await gestao.click('[data-testid="catalogo-novo-produto"]');
+  await gestao.fill('[data-testid="produto-nome"]', 'Produto Regressão Navegação');
+  await gestao.fill('[data-testid="produto-preco"]', '9,90');
+  await gestao.click('[data-testid="salvar-produto"]');
+  await expect(gestao.getByTestId('produto-nome')).toHaveCount(0);
+
+  const criado = app.consultar<{ total: number }>(
+    'SELECT COUNT(*) AS total FROM products WHERE nome = ?',
+    'Produto Regressão Navegação'
+  );
+  expect(criado.total).toBe(1);
+
+  await gestao.getByTestId('linha-produto').filter({ hasText: 'Produto Regressão Navegação' })
+    .getByTestId('acao-editar-produto').click();
+  await gestao.fill('[data-testid="produto-nome"]', 'Produto Regressão Editado');
+  await gestao.click('[data-testid="salvar-produto"]');
+  await expect(gestao.getByTestId('produto-nome')).toHaveCount(0);
+
+  for (const rota of ['alertas', 'financeiro', 'relatorios', 'produtos']) {
+    await gestao.click(`[data-testid="nav-${rota}"]`);
+    await expect(gestao.locator('main')).toBeVisible();
+    await expect(gestao.locator('main')).not.toBeEmpty();
+    if (rota === 'alertas') await expect(gestao.locator('h1')).toHaveText('Alertas');
+    if (rota === 'financeiro') await expect(gestao.locator('h1')).toHaveText('Financeiro');
+    if (rota === 'relatorios') await expect(gestao.locator('h1')).toHaveText('Relatórios');
+    if (rota === 'produtos') {
+      await expect(gestao.getByTestId('linha-produto').filter({ hasText: 'Produto Regressão Editado' })).toHaveCount(1);
+    }
+  }
+});
+
 });

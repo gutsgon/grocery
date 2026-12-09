@@ -227,6 +227,8 @@ export const AppPDV: React.FC = () => {
     refBusca.current?.select();
   }, []);
 
+
+
   React.useEffect(() => {
     const handler = criarHandlerAtalhos({
       modalAberto,
@@ -362,6 +364,22 @@ export const AppPDV: React.FC = () => {
       return;
     }
 
+    if (formaPagamento === 'DINHEIRO' && recebidoCentavos <= 0) {
+      setBanner({
+        titulo: 'Valor recebido obrigatório',
+        mensagem: 'Informe quanto o cliente entregou antes de confirmar a venda.',
+      });
+      return;
+    }
+
+    if (formaPagamento === 'DINHEIRO' && recebidoCentavos < totalCentavos) {
+      setBanner({
+        titulo: 'Valor recebido insuficiente',
+        mensagem: 'O valor recebido precisa ser igual ou maior que o total da venda.',
+      });
+      return;
+    }
+
     if (formaPagamento === 'DINHEIRO' && !sessao) {
       setBanner({
         titulo: 'Caixa fechado',
@@ -373,9 +391,9 @@ export const AppPDV: React.FC = () => {
 
     setEnviando(true);
     try {
-      // "Recebido" vazio = o servidor assume o total da venda (sem troco).
-      const recebido =
-        formaPagamento === 'DINHEIRO' && recebidoCentavos > 0 ? recebidoCentavos : undefined;
+      // Dinheiro exige o valor digitado; PIX/cartão são liquidados pelo total
+      // após confirmação do operador/provedor; fiado registra zero recebido.
+      const recebido = formaPagamento === 'DINHEIRO' ? recebidoCentavos : undefined;
 
       if (vendaEmEdicao) {
         const resultado = await ipcPdv.alterarVenda({
@@ -456,6 +474,19 @@ export const AppPDV: React.FC = () => {
     const resultado = await ipcPdv.ultimasVendas({ limite: 20 });
     setCarregando(false);
     if (resultado.ok) setVendasRecentes(resultado.data);
+  }
+
+  async function reimprimirComprovante(venda: Sale) {
+    setCarregando(true);
+    const resultado = await ipcPdv.buscarVenda({ id: venda.id });
+    setCarregando(false);
+    if (!resultado.ok) {
+      mostrarErro(resultado.error);
+      return;
+    }
+    setUltimaVenda(resultado.data.venda);
+    setItensUltimaVenda(resultado.data.itens);
+    setModal('cupom');
   }
 
   async function carregarVendaParaAlterar(venda: Sale) {
@@ -750,6 +781,7 @@ export const AppPDV: React.FC = () => {
         onFechar={() => setModal('nenhum')}
         aoBuscarPorNumero={(numero) => void buscarVendaPorNumero(numero, 'alterar')}
         aoEscolherVenda={(venda) => void carregarVendaParaAlterar(venda)}
+        aoReimprimir={(venda) => void reimprimirComprovante(venda)}
       />
 
       <ModalEstorno

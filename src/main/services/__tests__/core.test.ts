@@ -357,6 +357,7 @@ describe('Vendas', () => {
         tipoVenda: 'UN', precoCentavos: 1000, custoCentavos: 600, totalCentavos: 1000,
       }],
       formaPagamento: 'DINHEIRO',
+      recebidoCentavos: 1000,
       operador: 'op',
     });
     expect(r1.ok).toBe(true);
@@ -368,6 +369,7 @@ describe('Vendas', () => {
         tipoVenda: 'UN', precoCentavos: 1000, custoCentavos: 600, totalCentavos: 5000,
       }],
       formaPagamento: 'DINHEIRO',
+      recebidoCentavos: 1000,
       operador: 'op',
     });
     expect(r2.ok).toBe(true);
@@ -388,6 +390,7 @@ describe('Vendas', () => {
           tipoVenda: 'UN', precoCentavos: 1000, custoCentavos: 600, totalCentavos: 1000,
         }],
         formaPagamento: 'DINHEIRO',
+        recebidoCentavos: 1000,
         operador: 'op',
       });
       expect(r.ok).toBe(true);
@@ -404,6 +407,7 @@ describe('Vendas', () => {
         tipoVenda: 'UN', precoCentavos: 1000, custoCentavos: 600, totalCentavos: 15000,
       }],
       formaPagamento: 'DINHEIRO',
+      recebidoCentavos: 15000,
       operador: 'op',
     });
     expect(r.ok).toBe(false);
@@ -518,6 +522,7 @@ describe('Alterar, Cancelar e Estornar', () => {
         { productId: pid, productName: 'Item UN', quantidade: 2, tipoVenda: 'UN', precoCentavos: 1000, custoCentavos: 600, totalCentavos: 2000 },
       ],
       formaPagamento: 'DINHEIRO',
+      recebidoCentavos: 5000,
       operador: 'op',
     });
     expect(venda.ok).toBe(true);
@@ -528,6 +533,7 @@ describe('Alterar, Cancelar e Estornar', () => {
       idempotencyKey: 'alt-002',
       itens: [{ productId: pid, productName: 'Item UN', quantidade: 1, tipoVenda: 'UN', precoCentavos: 1000, custoCentavos: 600, totalCentavos: 1000 }],
       formaPagamento: 'DINHEIRO',
+      recebidoCentavos: 1000,
       operador: 'op',
     });
     expect(alterada.ok).toBe(true);
@@ -593,6 +599,7 @@ describe('Alterar, Cancelar e Estornar', () => {
       idempotencyKey: 'can-001',
       itens: [{ productId: pid, productName: 'Item UN', quantidade: 4, tipoVenda: 'UN', precoCentavos: 1000, custoCentavos: 600, totalCentavos: 4000 }],
       formaPagamento: 'DINHEIRO',
+      recebidoCentavos: 4000,
       operador: 'op',
     });
     expect(venda.ok).toBe(true);
@@ -614,6 +621,7 @@ describe('Alterar, Cancelar e Estornar', () => {
       idempotencyKey: 'can-sess-001',
       itens: [{ productId: pid, productName: 'Item UN', quantidade: 1, tipoVenda: 'UN', precoCentavos: 1000, custoCentavos: 600, totalCentavos: 1000 }],
       formaPagamento: 'DINHEIRO',
+      recebidoCentavos: 1000,
       operador: 'op',
     });
     expect(venda.ok).toBe(true);
@@ -909,6 +917,7 @@ describe('Invariante de estoque', () => {
         tipoVenda: 'UN', precoCentavos: 1000, custoCentavos: 600, totalCentavos: 3000,
       }],
       formaPagamento: 'DINHEIRO',
+      recebidoCentavos: 3000,
       operador: 'op',
     });
 
@@ -924,4 +933,50 @@ describe('Invariante de estoque', () => {
     expect(somaLedger).toBe(p.estoqueAtual);
     expect(p.estoqueAtual).toBe(10 - saidas);
   });
+});
+
+describe('Spec 06 — recebimento explícito', () => {
+  beforeEach(() => {
+    openTestDb();
+    initDb();
+  });
+
+  it('rejeita venda em dinheiro sem valor recebido explícito', () => {
+    const pid = criarProdutoUN();
+    const resultado = confirmarVenda({
+      idempotencyKey: 'recebido-ausente',
+      itens: [{
+        productId: pid, productName: 'Item UN', quantidade: 1,
+        tipoVenda: 'UN', precoCentavos: 1000, custoCentavos: 600, totalCentavos: 1000,
+      }],
+      formaPagamento: 'DINHEIRO',
+      operador: 'op',
+    });
+
+    expect(resultado.ok).toBe(false);
+    expect((resultado as any).error.code).toBe('VALIDACAO');
+    expect(getProductById(pid)!.estoqueAtual).toBe(10);
+  });
+
+  it('registra FIADO como zero recebido e mantém a conta em aberto', () => {
+    const pid = criarProdutoUN();
+    const resultado = confirmarVenda({
+      idempotencyKey: 'fiado-recebido-zero',
+      itens: [{
+        productId: pid, productName: 'Item UN', quantidade: 1,
+        tipoVenda: 'UN', precoCentavos: 1000, custoCentavos: 600, totalCentavos: 1000,
+      }],
+      formaPagamento: 'FIADO',
+      clienteNome: 'Cliente teste',
+      operador: 'op',
+    });
+
+    expect(resultado.ok).toBe(true);
+    if (!resultado.ok) return;
+    expect(resultado.data.recebidoCentavos).toBe(0);
+    const conta = getDb().prepare('SELECT valor_centavos, status FROM finance_entries WHERE sale_id = ?')
+      .get(resultado.data.id) as { valor_centavos: number; status: string };
+    expect(conta).toEqual({ valor_centavos: 1000, status: 'ABERTA' });
+  });
+
 });

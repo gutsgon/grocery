@@ -262,6 +262,7 @@ describe('Spec 04 — estoque baixo', () => {
     expect(a1?.tipo).toBe('ESTOQUE_BAIXO');
     expect(a1?.quantidadeMinima).toBe(5);
     expect(a1?.quantidade).toBe(2);
+    expect(a1?.tipoVenda).toBe('UN');
 
     const a2 = alertas.find((a) => a.produtoId === semMinimo);
     expect(a2?.quantidadeMinima).toBe(5); // settings.estoque_baixo_padrao
@@ -584,6 +585,7 @@ describe('Spec 04 — regressão: venda não depende do WhatsApp', () => {
         },
       ],
       formaPagamento: 'DINHEIRO',
+      recebidoCentavos: 2000,
       operador: 'caixa',
     });
 
@@ -655,6 +657,10 @@ describe('Spec 04 — resumo e payload das mensagens', () => {
     gerarAlertas();
 
     const item = listOutbox({ status: 'PENDENTE' })[0];
-    expect(item.mensagem).toBe('Estoque baixo: Canela — 250 g (mín. 500).');
+    expect(item.mensagem).toBe('Estoque baixo: Canela — 250 g (mín. 500 g).');
+    const alerta = listarAlertas().find((a) => a.produtoId === produto);
+    expect(alerta?.tipoVenda).toBe('G');
+    expect(alerta?.quantidade).toBe(250);
+    expect(alerta?.quantidadeMinima).toBe(500);
   });
 });

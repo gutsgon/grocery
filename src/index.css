@@ -76,8 +76,34 @@
     visibility: hidden !important;
   }
 
+  @page receipt58 {
+    size: 58mm auto;
+    margin: 2mm;
+  }
+
+  @page receipt80 {
+    size: 80mm auto;
+    margin: 2mm;
+  }
+
+  .printable-area.print-paper-58 {
+    page: receipt58;
+    width: 54mm !important;
+    max-width: 54mm !important;
+    padding: 0 !important;
+    font-size: 11px !important;
+  }
+
+  .printable-area.print-paper-80 {
+    page: receipt80;
+    width: 76mm !important;
+    max-width: 76mm !important;
+    padding: 0 !important;
+    font-size: 12px !important;
+  }
+
   @page {
-    margin: 5mm;
+    margin: 2mm;
     size: auto;
   }
 }
