@@ -77,6 +77,19 @@ export function saveConfig(input: SalvarConfigInput): Result<ShopSettings> {
     return withTransaction(db, (d) => {
       const ts = new Date().toISOString();
 
+      // O telefone do WhatsApp é compartilhado com a tela de WhatsApp
+      // (mesma coluna). Quando o campo não vem no payload, ele é preservado
+      // (a limpeza explícita é feita por `saveConfigWhatsApp`).
+      const atual = d.prepare('SELECT whatsapp_numero FROM settings WHERE id = 1').get() as
+        | { whatsapp_numero: string | null }
+        | undefined;
+      const whatsappNumero =
+        input.whatsappNumero === undefined
+          ? (atual?.whatsapp_numero ?? null)
+          : input.whatsappNumero.trim().length > 0
+            ? input.whatsappNumero.trim()
+            : null;
+
       d.prepare(
         `UPDATE settings SET
           nome_loja = ?, endereco = ?, telefone = ?, cnpj = ?,
@@ -89,7 +102,7 @@ export function saveConfig(input: SalvarConfigInput): Result<ShopSettings> {
         input.endereco ?? null,
         input.telefone ?? null,
         input.cnpj ?? null,
-        input.whatsappNumero ?? null,
+        whatsappNumero,
         input.whatsappAtivo ? 1 : 0,
         input.alertaValidadeDiasPadrao,
         input.estoqueBaixoPadrao,

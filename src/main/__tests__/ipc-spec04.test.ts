@@ -275,6 +275,23 @@ describe('gestao:whatsapp:*', () => {
     expect(r.error.code).toBe('VALIDACAO');
   });
 
+  it('salvar a configuracao geral preserva o telefone do WhatsApp', async () => {
+    await chamar('gestao:whatsapp:salvar', {
+      telefone: '+5511999999999',
+      ativo: true,
+    });
+
+    const config = await chamar('gestao:config:salvar', {
+      nomeLoja: 'Empório Natural',
+      whatsappAtivo: true,
+    });
+    expect(config.ok).toBe(true);
+    expect(config.data.whatsappNumero).toBe('+5511999999999');
+
+    const status = await chamar('gestao:whatsapp:status');
+    expect(status.data.telefone).toBe('+5511999999999');
+  });
+
   it('ativo é obrigatório', async () => {
     const r = await chamar('gestao:whatsapp:salvar', { telefone: '+5511999999999' });
     expect(r.ok).toBe(false);
