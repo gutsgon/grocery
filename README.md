@@ -53,3 +53,34 @@ electron/
 - `specs/03-pdv-granel-alterar-cancelar-e-lotes.md` — PDV, gramas/UN, alterar/estornar
 - `specs/04-alertas-7dias-whatsapp-outbox.md` — Validade D-7 + override, fila WhatsApp
 - `specs/05-financeiro-simples-e-ux-acessivel.md` — 4 cards, contas a pagar/receber, UX
+
+## Requisitos para compilar no Windows
+
+Para gerar o instalador Electron no Windows, instale:
+
+- Node.js LTS (inclui npm).
+- Visual Studio 2022 ou Visual Studio 2022 Build Tools com o workload **Desenvolvimento para desktop com C++** (Microsoft.VisualStudio.Workload.VCTools). Mantenha selecionado o Windows 10/11 SDK recomendado.
+- Dependências do projeto: execute `npm ci`.
+
+O toolchain C++ e o Windows SDK são necessários porque o Electron precisa recompilar módulos nativos para sua versão/arquitetura; neste projeto, isso inclui `better-sqlite3`. Não é um driver de dispositivo nem uma dependência necessária para o usuário final que apenas instala o Emporio.
+
+### Instalar o toolchain C++
+
+Se o Visual Studio 2022 já estiver instalado, abra o PowerShell **como Administrador** na raiz do repositório e execute:
+
+```powershell
+.\scripts\setup-windows-build-tools.ps1
+```
+
+O script adiciona o workload C++ e os componentes recomendados à instalação existente. Alternativamente, use o instalador oficial: https://visualstudio.microsoft.com/visual-cpp-build-tools/.
+
+Depois, em um terminal novo:
+
+```powershell
+npm ci
+npm run check
+npm run test:e2e
+npm run electron:build
+```
+
+O instalador do Visual Studio é distribuído pela Microsoft e não é versionado neste repositório. O script acima é o procedimento reproduzível para configurar a máquina de desenvolvimento; ele não instala componentes no computador do cliente.
