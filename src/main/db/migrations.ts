@@ -236,6 +236,26 @@ ALTER TABLE sale_returns ADD COLUMN batch_id TEXT REFERENCES product_batches(id)
 PRAGMA user_version = 2;
     `,
   },
+  {
+    // v3 — Spec 04 (aditiva; nunca editar migrations já aplicadas).
+    // 1) settings.whatsapp_token: token da Cloud API (Meta) guardado localmente.
+    //    NUNCA sai do main: o IPC responde apenas `tokenConfigurado: boolean`.
+    // 2) settings.whatsapp_phone_number_id: id do número na Cloud API.
+    // 3) alert_resolutions: alertas "dispensados"/resolvidos pelo dono (por
+    //    dedupeKey do dia) — evita reexibir o mesmo alerta já resolvido.
+    version: 3,
+    sql: `
+ALTER TABLE settings ADD COLUMN whatsapp_token TEXT;
+ALTER TABLE settings ADD COLUMN whatsapp_phone_number_id TEXT;
+
+CREATE TABLE IF NOT EXISTS alert_resolutions (
+  dedupe_key TEXT PRIMARY KEY,
+  criado_em TEXT NOT NULL
+);
+
+PRAGMA user_version = 3;
+    `,
+  },
 ];
 
 export const CURRENT_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
