@@ -27,7 +27,7 @@ const windows: Record<string, BrowserWindow | null> = {
 // Single instance lock
 const gotTheLock = app.requestSingleInstanceLock();
 
-function createWindow(type: WindowType = 'pdv'): BrowserWindow {
+function createWindow(type: WindowType = 'pdv', rota = ''): BrowserWindow {
   const { title, width, height } = WINDOWS[type];
   const iconPath = path.join(__dirname, '../assets/icon.ico');
   const hasIcon = fs.existsSync(iconPath);
@@ -116,15 +116,32 @@ if (!gotTheLock) {
 
 /**
  * Abrindo a janela Gestão a partir do PDV (mesmo .sqlite, mesma instância).
+ *
+ * Aceita `{ rota }` — quando a janela já existe, envia `event:navegar` para
+ * que o renderer abra a tela pedida (ex.: "alertas").
  */
-ipcMain.handle('janela:abrirGestao', () => {
+ipcMain.handle('janela:abrirGestao', (_event, payload: unknown) => {
+  const rota =
+    payload && typeof payload === 'object' && 'rota' in payload
+      ? String((payload as { rota?: unknown }).rota ?? '')
+      : '';
+
   const win = windows.gestao;
   if (win) {
     if (win.isMinimized()) win.restore();
     win.focus();
+    if (rota) {
+      win.webContents.send('event:navegar', { rota });
+    }
     return { opened: false };
   }
-  createWindow('gestao');
+
+  const criada = createWindow('gestao', rota);
+  if (rota) {
+    criada.webContents.once('did-finish-load', () => {
+      criada.webContents.send('event:navegar', { rota });
+    });
+  }
   return { opened: true };
 });
 

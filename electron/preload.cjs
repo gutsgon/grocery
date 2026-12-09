@@ -28,9 +28,12 @@ const electronAPI = {
     };
   },
 
-  /** Abrindo janela de Gestão a partir do PDV. */
-  openGestao() {
-    return ipcRenderer.invoke('janela:abrirGestao');
+  /**
+   * Abrindo janela de Gestão a partir do PDV.
+   * `rota` opcional (ex.: "alertas") — o main envia `event:navegar`.
+   */
+  openGestao(rota) {
+    return ipcRenderer.invoke('janela:abrirGestao', rota ? { rota } : {});
   },
 
   /** Impressão de cupom (usa a janela focada). */
