@@ -72,7 +72,7 @@ export const ModalCupom: React.FC<ModalCupomProps> = ({
       <div className={`printable-area print-paper-${larguraPapel} rounded-xl border-2 border-slate-200 bg-white p-5`} data-testid="cupom">
         <header className="text-center">
           <p className="text-[24px] font-black uppercase tracking-wide text-slate-900">
-            {config?.nomeLoja ?? 'Empório'}
+            {config?.nomeLoja ?? 'Empório Nature'}
           </p>
           {config?.endereco && <p className="text-[16px] text-slate-600">{config.endereco}</p>}
           {config?.cnpj && <p className="text-[16px] text-slate-600">CNPJ {config.cnpj}</p>}

@@ -275,6 +275,7 @@ export function registerIpcHandlers(): void {
         saleId: textoObrigatorio(obj, 'saleId', { max: 100 }),
         idempotencyKey: textoObrigatorio(obj, 'idempotencyKey', { max: 200 }),
         motivo: textoObrigatorio(obj, 'motivo', { max: 500 }),
+        devolverEstoque: booleanoObrigatorioLocal(obj, 'devolverEstoque'),
         operador: textoObrigatorio(obj, 'operador', { max: 100 }),
       });
       if (resultado.ok) {
@@ -288,6 +289,7 @@ export function registerIpcHandlers(): void {
       const resultado = estornarItens({
         saleId: textoObrigatorio(obj, 'saleId', { max: 100 }),
         idempotencyKey: textoObrigatorio(obj, 'idempotencyKey', { max: 200 }),
+        devolverEstoque: booleanoObrigatorioLocal(obj, 'devolverEstoque'),
         itens: arrayObrigatorio(
           obj,
           'itens',

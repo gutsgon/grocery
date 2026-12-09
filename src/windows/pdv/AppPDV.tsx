@@ -542,13 +542,14 @@ export const AppPDV: React.FC = () => {
     if (resultado.ok) setVendasRecentes(resultado.data);
   }
 
-  async function cancelarVenda(venda: Sale, motivo: string) {
+  async function cancelarVenda(venda: Sale, motivo: string, devolverEstoque: boolean) {
     setEnviando(true);
     try {
       const resultado = await ipcPdv.cancelarVenda({
         saleId: venda.id,
         idempotencyKey: novaChaveIdempotencia('cancelar'),
         motivo,
+        devolverEstoque,
         operador: OPERADOR_PADRAO,
       });
       if (!resultado.ok) {
@@ -558,7 +559,7 @@ export const AppPDV: React.FC = () => {
       setModal('nenhum');
       setVendaEstorno(null);
       setItensEstorno([]);
-      mostrarToast(`Venda ${venda.numero} cancelada e estoque devolvido.`);
+      mostrarToast(`Venda ${venda.numero} cancelada. ${devolverEstoque ? 'Estoque reposto.' : 'Estoque mantido baixado.'}`);
       await recarregarTudo();
     } finally {
       setEnviando(false);
@@ -568,7 +569,8 @@ export const AppPDV: React.FC = () => {
   async function estornarItens(
     venda: Sale,
     selecoes: ItemEstornoSelecionado[],
-    motivo: string
+    motivo: string,
+    devolverEstoque: boolean
   ) {
     if (selecoes.length === 0) return;
     setEnviando(true);
@@ -578,6 +580,7 @@ export const AppPDV: React.FC = () => {
         idempotencyKey: novaChaveIdempotencia('estornar'),
         itens: selecoes,
         motivo,
+        devolverEstoque,
         operador: OPERADOR_PADRAO,
       });
       if (!resultado.ok) {
@@ -587,7 +590,7 @@ export const AppPDV: React.FC = () => {
       setModal('nenhum');
       setVendaEstorno(null);
       setItensEstorno([]);
-      mostrarToast(`Estorno da venda ${venda.numero} registrado.`);
+      mostrarToast(`Estorno da venda ${venda.numero} registrado. ${devolverEstoque ? 'Estoque reposto.' : 'Estoque mantido baixado.'}`);
       await recarregarTudo();
     } finally {
       setEnviando(false);
@@ -627,7 +630,7 @@ export const AppPDV: React.FC = () => {
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-50 text-[18px] text-slate-900 antialiased">
       <CabecalhoPDV
-        nomeLoja={config?.nomeLoja ?? 'Empório'}
+        nomeLoja={config?.nomeLoja ?? 'Empório Nature'}
         sessao={sessao}
         alertas={alertas}
         relogio={relogio}
@@ -791,9 +794,9 @@ export const AppPDV: React.FC = () => {
         carregando={carregando}
         onFechar={() => setModal('nenhum')}
         aoBuscarPorNumero={(numero) => void buscarVendaPorNumero(numero, 'estorno')}
-        aoCancelarVenda={(venda, motivo) => void cancelarVenda(venda, motivo)}
-        aoEstornarItens={(venda, selecoes, motivo) =>
-          void estornarItens(venda, selecoes, motivo)
+        aoCancelarVenda={(venda, motivo, devolverEstoque) => void cancelarVenda(venda, motivo, devolverEstoque)}
+        aoEstornarItens={(venda, selecoes, motivo, devolverEstoque) =>
+          void estornarItens(venda, selecoes, motivo, devolverEstoque)
         }
         aoAbrirCaixa={() => setModal('caixa')}
         caixaAberto={Boolean(sessao)}

@@ -11,6 +11,15 @@ Sistema desktop para empório de produtos naturais, chás, temperos e itens unit
 - **Banco:** SQLite real em arquivo local (implementado na Spec 02), acessado exclusivamente pelo Main Process via IPC tipado.
 - **Segurança:** `contextIsolation`, `nodeIntegration: false`, `sandbox`, `webSecurity: true`, CSP.
 
+## Instalação e dados
+
+- O instalador NSIS usa o mesmo `appId` nas versões e permite atualizar a instalação anterior. O banco SQLite fica em `app.getPath('userData')`, fora da pasta do executável; atualizar a versão instalada substitui os arquivos do aplicativo sem apagar o banco e os dados do usuário.
+- Instalação inicial de produção cria as tabelas, configurações e categorias, mas não inclui produtos fictícios. O catálogo começa vazio para cadastro real. Dados de demonstração ficam restritos ao desenvolvimento/testes; `EMPORIO_SEED_DEMO=true` habilita explicitamente o seed em um build empacotado.
+
+## Configuração por ambiente
+
+- `SHOP_NAME`: nome inicial do estabelecimento exibido no PDV e nos comprovantes. Se não estiver definido ou estiver vazio, o padrão é **Empório Nature**. A variável é lida pelo processo principal do Electron no início do aplicativo; em instalações existentes, o nome padrão legado `Empório Natural` é atualizado, mas nomes personalizados são preservados.
+
 ## Scripts
 
 | Script | Descrição |

@@ -33,6 +33,18 @@ test.afterEach(async () => {
   await app.fechar();
 });
 
+/* ── 0. Limite do campo de gramas ──────────────────────────────── */
+
+test('campo de peso limita a entrada a 10 caracteres', async () => {
+  const { page } = app;
+  await page.locator('[data-testid="produto-card"][data-produto="Canela em Pó (granel)"]').click();
+
+  const campo = page.locator('#pdv-gramas');
+  await expect(campo).toHaveAttribute('maxlength', '10');
+  await campo.fill('12345678901');
+  await expect(campo).toHaveValue('1234567890');
+});
+
 /* ── 1. Venda de granel + unidades ─────────────────────────────── */
 
 test('1. vende 250 g de granel + 2 UN: total correto, cupom e estoque', async () => {
@@ -271,6 +283,7 @@ test('5. cancela venda em dinheiro: movimento de estorno no caixa', async () => 
   await page.keyboard.press('F9');
   await page.waitForSelector('#pdv-estorno-numero');
   await buscarVendaParaEstorno(page, venda.numero);
+  await page.getByLabel('Não devolver ao estoque').check();
   await page.getByTestId('cancelar-venda').click();
   await page.waitForSelector('[data-testid="toast"]');
 
@@ -291,7 +304,7 @@ test('5. cancela venda em dinheiro: movimento de estorno no caixa', async () => 
     'SELECT estoque_atual FROM products WHERE nome = ?',
     CHA
   );
-  expect(estoque.estoque_atual).toBe(30);
+  expect(estoque.estoque_atual).toBe(29); // 30 − 1; cancelamento não repôs estoque
 });
 
 /* ── 6. Código inexistente ───────────────────────────────────────── */

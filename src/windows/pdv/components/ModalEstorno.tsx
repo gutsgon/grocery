@@ -24,8 +24,8 @@ export interface ModalEstornoProps {
   carregando: boolean;
   onFechar: () => void;
   aoBuscarPorNumero: (numero: string) => void;
-  aoCancelarVenda: (venda: Sale, motivo: string) => void;
-  aoEstornarItens: (venda: Sale, selecoes: ItemEstornoSelecionado[], motivo: string) => void;
+  aoCancelarVenda: (venda: Sale, motivo: string, devolverEstoque: boolean) => void;
+  aoEstornarItens: (venda: Sale, selecoes: ItemEstornoSelecionado[], motivo: string, devolverEstoque: boolean) => void;
   aoAbrirCaixa: () => void;
   caixaAberto: boolean;
 }
@@ -54,6 +54,7 @@ export const ModalEstorno: React.FC<ModalEstornoProps> = ({
   const [motivo, setMotivo] = useState(MOTIVOS[0]);
   const [observacao, setObservacao] = useState('');
   const [selecoes, setSelecoes] = useState<Record<string, number>>({});
+  const [devolverEstoque, setDevolverEstoque] = useState(true);
 
   useEffect(() => {
     if (!aberto) {
@@ -61,6 +62,7 @@ export const ModalEstorno: React.FC<ModalEstornoProps> = ({
       setMotivo(MOTIVOS[0]);
       setObservacao('');
       setSelecoes({});
+      setDevolverEstoque(true);
     }
   }, [aberto]);
 
@@ -118,7 +120,7 @@ export const ModalEstorno: React.FC<ModalEstornoProps> = ({
             tamanho="lg"
             disabled={!podeEstornar || Boolean(excedente)}
             data-testid="estornar-itens"
-            onClick={() => venda && aoEstornarItens(venda, selecoesAtivas, motivoFinal)}
+            onClick={() => venda && aoEstornarItens(venda, selecoesAtivas, motivoFinal, devolverEstoque)}
           >
             Estornar itens
           </Botao>
@@ -127,7 +129,7 @@ export const ModalEstorno: React.FC<ModalEstornoProps> = ({
             tamanho="lg"
             disabled={!podeCancelar}
             data-testid="cancelar-venda"
-            onClick={() => venda && aoCancelarVenda(venda, motivoFinal)}
+            onClick={() => venda && aoCancelarVenda(venda, motivoFinal, devolverEstoque)}
           >
             Cancelar venda inteira
           </Botao>
@@ -253,6 +255,21 @@ export const ModalEstorno: React.FC<ModalEstornoProps> = ({
         </div>
       )}
 
+      {venda && (
+        <fieldset className="mt-4 rounded-xl border-2 border-slate-200 bg-white p-4">
+          <legend className="px-2 text-[18px] font-bold text-slate-800">Destino dos produtos</legend>
+          <label className="flex cursor-pointer items-start gap-3 py-2 text-[18px]">
+            <input type="radio" name="destino-estoque" checked={devolverEstoque} onChange={() => setDevolverEstoque(true)} className="mt-1 h-5 w-5" />
+            <span><strong>Devolver ao estoque</strong><span className="block text-[15px] text-slate-600">Repõe as quantidades nos lotes de origem.</span></span>
+          </label>
+          <label className="flex cursor-pointer items-start gap-3 py-2 text-[18px]">
+            <input type="radio" name="destino-estoque" checked={!devolverEstoque} onChange={() => setDevolverEstoque(false)} className="mt-1 h-5 w-5" />
+            <span><strong>Não devolver ao estoque</strong><span className="block text-[15px] text-slate-600">Os produtos permanecem baixados (por exemplo, já foram levados pelo cliente).</span></span>
+          </label>
+          <p className="mt-2 text-[14px] text-slate-500">Essa escolha afeta o estoque, não o registro financeiro do estorno.</p>
+        </fieldset>
+      )}
+
       <div className="mt-5 grid gap-3 md:grid-cols-2">
         <label className="block">
           <span className="block text-[18px] font-semibold text-slate-700">Motivo *</span>
@@ -289,7 +306,9 @@ export const ModalEstorno: React.FC<ModalEstornoProps> = ({
         </p>
         <p className="text-[16px] text-slate-600">
           {totalEmEstorno > 0
-            ? `${totalEmEstorno} unidade(s) voltam ao estoque (FEFO reversível).`
+            ? devolverEstoque
+              ? `${totalEmEstorno} unidade(s) voltarão ao estoque (FEFO reversível).`
+              : `${totalEmEstorno} unidade(s) permanecerão baixadas do estoque.`
             : 'Selecione a quantidade a devolver.'}
         </p>
 

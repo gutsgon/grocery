@@ -45,10 +45,14 @@ export const ModalGramas: React.FC<ModalGramasProps> = ({
   const valido = gramas !== null && gramas > 0;
   const totalCentavos = valido ? precoGramasParaCentavos(gramas, precoKgCentavos) : 0;
 
+  function definirTextoLimitado(valor: string) {
+    setTexto(valor.slice(0, 10));
+  }
+
   function ajustar(delta: number) {
     const base = gramas ?? 0;
     const novo = Math.max(0, base + delta);
-    setTexto(String(novo));
+    definirTextoLimitado(String(novo));
   }
 
   function confirmar() {
@@ -90,8 +94,9 @@ export const ModalGramas: React.FC<ModalGramasProps> = ({
             <input
               id="pdv-gramas"
               value={texto}
-              onChange={(e) => setTexto(e.target.value)}
+              onChange={(e) => definirTextoLimitado(e.target.value)}
               inputMode="decimal"
+              maxLength={10}
               autoComplete="off"
               placeholder="0"
               onKeyDown={(e) => {
@@ -144,7 +149,10 @@ export const ModalGramas: React.FC<ModalGramasProps> = ({
               <button
                 key={tecla}
                 type="button"
-                onClick={() => setTexto((t) => (t === '0' ? tecla : `${t}${tecla}`))}
+                onClick={() => setTexto((t) => {
+                  const proximo = t === '0' ? tecla : `${t}${tecla}`;
+                  return proximo.slice(0, 10);
+                })}
                 className="min-h-[56px] rounded-xl border-2 border-slate-300 bg-white text-[26px] font-bold text-slate-900 hover:bg-slate-100 focus:outline-none focus-visible:ring-4 focus-visible:ring-emerald-300"
               >
                 {tecla}

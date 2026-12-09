@@ -17,7 +17,7 @@ Entregar a janela **Caixa** usável por atendente leigo: bipar/digitar, escolher
 - Carrinho: linha com nome, qty (g ou un), preço unitário/kg, total da linha, remover; rodapé: subtotal, desconto, **TOTAL** gigante, forma de pagamento (Dinheiro/PIX/Cartão/Fiado), campo "Recebido" (Dinheiro) com troco calculado, botão **Confirmar Venda (F2)**.
 - Após confirmar: abre `CupomModal` (imprimir ou fechar); carrinho limpo; foco volta ao campo de busca; toast "Venda V-... confirmada".
 - **Alterar venda (F4)**: abre busca de venda por número (ou lista das últimas 20); carrega itens no carrinho em modo "edição"; ao salvar, chama `pdv:alterarVenda` (transação da Spec 02); mostra diff de total ("De R$ X para R$ Y").
-- **Cancelar/Estornar (F9)**: busca venda do dia, lista itens com `quantidade_restante_estornavel`, permite selecionar total/parcial e motivo (obrigatório, select + observação); confirma com resumo do valor devolvido e do estoque que voltará; chama `pdv:cancelarVenda` ou `pdv:estornarItens`.
+- **Cancelar/Estornar (F9)**: busca venda do dia, lista itens com `quantidade_restante_estornavel`, permite selecionar total/parcial e motivo (obrigatório, select + observação); permite escolher explicitamente se os itens estornados voltam ao estoque (padrão: sim) ou permanecem baixados; o retorno financeiro é registrado independentemente dessa escolha; chama `pdv:cancelarVenda` ou `pdv:estornarItens`.
 - Erros exibidos em banner legível (nunca `alert()` nativo): `ESTOQUE_INSUFICIENTE` mostra "Tem 320 g do lote X, venc. 12/09" etc.
 
 ## 3. Regras de Venda no PDV

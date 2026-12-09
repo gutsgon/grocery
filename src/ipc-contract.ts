@@ -226,6 +226,7 @@ export interface PDVCancelarVendaReq {
   saleId: string;
   idempotencyKey: string;
   motivo: string;
+  devolverEstoque: boolean;
   operador: string;
 }
 
@@ -234,6 +235,7 @@ export interface PDVEstornarItensReq {
   idempotencyKey: string;
   itens: Array<{ saleItemId: string; quantidade: number }>;
   motivo: string;
+  devolverEstoque: boolean;
   operador: string;
 }
 

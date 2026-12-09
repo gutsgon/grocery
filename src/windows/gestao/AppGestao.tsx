@@ -598,7 +598,7 @@ export const AppGestao: React.FC = () => {
     setAviso('');
     try {
       const resultado = await ipcGestao.configSalvar({
-        nomeLoja: config?.nomeLoja ?? 'Empório',
+        nomeLoja: config?.nomeLoja ?? 'Empório Nature',
         alertaValidadeDiasPadrao: dados.alertaValidadeDiasPadrao,
         estoqueBaixoPadrao: dados.estoqueBaixoPadrao,
       });

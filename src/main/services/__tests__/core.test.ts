@@ -8,10 +8,13 @@ import path from 'path';
 import fs from 'fs';
 import os from 'os';
 
+const electronAppState = vi.hoisted(() => ({ isPackaged: false }));
+
 vi.mock('electron', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'emporio-test-'));
   return {
     app: {
+      get isPackaged() { return electronAppState.isPackaged; },
       getPath: () => tmpDir,
       requestSingleInstanceLock: () => true,
       on: vi.fn(),
@@ -25,7 +28,7 @@ vi.mock('electron', () => {
 });
 
 import { openDb, closeDb, getDb } from '../../db/db';
-import { initDb } from '../../db/init';
+import { initDb, getNomeLojaPadrao } from '../../db/init';
 import {
   listProducts, saveProduct, desativarProduct, getProductById,
   getProductByBarcode, listBatchesForProduct, createBatch,
@@ -91,6 +94,80 @@ function criarProdutoG(nome = 'Item G', estoque = 1000, precoKg = 4000): string 
 /* ── Teste 1: Migração ───────────────────────────────────────── */
 
 describe('Migração do banco', () => {
+  it('usa Empório Nature como nome padrão quando SHOP_NAME não está definido', () => {
+    const anterior = process.env.SHOP_NAME;
+    delete process.env.SHOP_NAME;
+    try {
+      expect(getNomeLojaPadrao()).toBe('Empório Nature');
+    } finally {
+      if (anterior === undefined) delete process.env.SHOP_NAME;
+      else process.env.SHOP_NAME = anterior;
+    }
+  });
+
+  it('permite configurar o nome padrão por SHOP_NAME', () => {
+    const anterior = process.env.SHOP_NAME;
+    process.env.SHOP_NAME = 'Loja de Teste';
+    try {
+      expect(getNomeLojaPadrao()).toBe('Loja de Teste');
+    } finally {
+      if (anterior === undefined) delete process.env.SHOP_NAME;
+      else process.env.SHOP_NAME = anterior;
+    }
+  });
+
+  it('atualiza somente o nome padrão legado e preserva nome personalizado', () => {
+    const anterior = process.env.SHOP_NAME;
+    delete process.env.SHOP_NAME;
+    try {
+      const db = openTestDb();
+      initDb();
+      db.prepare("UPDATE settings SET nome_loja = 'Empório Natural' WHERE id = 1").run();
+      initDb();
+      let row = db.prepare('SELECT nome_loja FROM settings WHERE id = 1').get() as { nome_loja: string };
+      expect(row.nome_loja).toBe('Empório Nature');
+
+      db.prepare("UPDATE settings SET nome_loja = 'Minha Loja' WHERE id = 1").run();
+      initDb();
+      row = db.prepare('SELECT nome_loja FROM settings WHERE id = 1').get() as { nome_loja: string };
+      expect(row.nome_loja).toBe('Minha Loja');
+    } finally {
+      if (anterior === undefined) delete process.env.SHOP_NAME;
+      else process.env.SHOP_NAME = anterior;
+    }
+  });
+
+  it('não insere produtos fictícios no primeiro boot empacotado', () => {
+    const envDemoAnterior = process.env.EMPORIO_SEED_DEMO;
+    delete process.env.EMPORIO_SEED_DEMO;
+    electronAppState.isPackaged = true;
+    try {
+      const db = openTestDb();
+      initDb();
+      expect((db.prepare('SELECT COUNT(*) AS c FROM products').get() as { c: number }).c).toBe(0);
+      expect((db.prepare('SELECT COUNT(*) AS c FROM categories').get() as { c: number }).c).toBeGreaterThan(0);
+      expect((db.prepare('SELECT COUNT(*) AS c FROM settings').get() as { c: number }).c).toBe(1);
+    } finally {
+      electronAppState.isPackaged = false;
+      if (envDemoAnterior === undefined) delete process.env.EMPORIO_SEED_DEMO;
+      else process.env.EMPORIO_SEED_DEMO = envDemoAnterior;
+    }
+  });
+
+  it('grava SHOP_NAME no seed inicial do banco', () => {
+    const anterior = process.env.SHOP_NAME;
+    process.env.SHOP_NAME = 'Mercado Exemplo';
+    try {
+      const db = openTestDb();
+      initDb();
+      const row = db.prepare('SELECT nome_loja FROM settings WHERE id = 1').get() as { nome_loja: string };
+      expect(row.nome_loja).toBe('Mercado Exemplo');
+    } finally {
+      if (anterior === undefined) delete process.env.SHOP_NAME;
+      else process.env.SHOP_NAME = anterior;
+    }
+  });
+
   it('cria todas as tabelas e define user_version = 3', () => {
     const db = openTestDb();
     initDb();
@@ -613,6 +690,31 @@ describe('Alterar, Cancelar e Estornar', () => {
     expect(r.ok).toBe(true);
     expect((r as any).data.status).toBe('CANCELADA');
     expect(getProductById(pid)!.estoqueAtual).toBe(10);
+  });
+
+  it('cancela venda sem devolver produtos ao estoque quando o cliente já os levou', () => {
+    const pid = criarProdutoUN();
+    const venda = confirmarVenda({
+      idempotencyKey: 'can-sem-estoque-001',
+      itens: [{ productId: pid, productName: 'Item UN', quantidade: 2, tipoVenda: 'UN', precoCentavos: 1000, custoCentavos: 600, totalCentavos: 2000 }],
+      formaPagamento: 'PIX',
+      operador: 'op',
+    });
+    expect(venda.ok).toBe(true);
+    expect(getProductById(pid)!.estoqueAtual).toBe(8);
+
+    const resultado = cancelarVenda({
+      saleId: (venda as any).data.id,
+      idempotencyKey: 'can-sem-estoque-002',
+      motivo: 'Cliente já levou o produto',
+      devolverEstoque: false,
+      operador: 'op',
+    });
+    expect(resultado.ok).toBe(true);
+    expect((resultado as any).data.status).toBe('CANCELADA');
+    expect(getProductById(pid)!.estoqueAtual).toBe(8);
+    const auditoria = getDb().prepare("SELECT detalhe_json FROM audit_log WHERE entidade_id = ? AND acao = 'Cancel Sale'").get((venda as any).data.id) as { detalhe_json: string };
+    expect(JSON.parse(auditoria.detalhe_json).devolverEstoque).toBe(false);
   });
 
   it('cancelar venda em dinheiro sem caixa aberto retorna CAIXA_FECHADO', () => {

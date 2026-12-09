@@ -922,6 +922,7 @@ export interface CancelarVendaInput {
   saleId: string;
   idempotencyKey: string;
   motivo: string;
+  devolverEstoque?: boolean;
   operador: string;
 }
 
@@ -931,6 +932,7 @@ export function cancelarVenda(input: CancelarVendaInput): Result<Sale> {
   if (!input.saleId) return fail('VALIDACAO', 'Venda é obrigatória');
   if (!input.idempotencyKey?.trim()) return fail('VALIDACAO', 'Chave de idempotência é obrigatória');
   if (!input.motivo?.trim()) return fail('VALIDACAO', 'Motivo do cancelamento é obrigatório');
+  if (input.devolverEstoque !== undefined && typeof input.devolverEstoque !== 'boolean') return fail('VALIDACAO', 'Informe se os produtos devem voltar ao estoque');
   if (!input.operador?.trim()) return fail('VALIDACAO', 'Operador é obrigatório');
 
   try {
@@ -975,22 +977,24 @@ export function cancelarVenda(input: CancelarVendaInput): Result<Sale> {
         const proporcao = restante / Number(item.quantidade);
         valorDevolvido += Math.round(Number(item.total_centavos) * proporcao);
 
-        devolverEstoqueItem(
-          d,
-          {
-            id: String(item.id),
-            saleId: input.saleId,
-            product_id: String(item.product_id),
-            quantidade: Number(item.quantidade),
-            quantidade_estornada: Number(item.quantidade_estornada),
-            total_centavos: Number(item.total_centavos),
-            tipo_venda: String(item.tipo_venda),
-          },
-          restante,
-          input.motivo.trim(),
-          `${input.idempotencyKey}:cancel`,
-          ts
-        );
+        if (input.devolverEstoque !== false) {
+          devolverEstoqueItem(
+            d,
+            {
+              id: String(item.id),
+              saleId: input.saleId,
+              product_id: String(item.product_id),
+              quantidade: Number(item.quantidade),
+              quantidade_estornada: Number(item.quantidade_estornada),
+              total_centavos: Number(item.total_centavos),
+              tipo_venda: String(item.tipo_venda),
+            },
+            restante,
+            input.motivo.trim(),
+            `${input.idempotencyKey}:cancel`,
+            ts
+          );
+        }
 
         d.prepare('UPDATE sale_items SET quantidade_estornada = quantidade WHERE id = ?').run(item.id);
       }
@@ -1017,7 +1021,7 @@ export function cancelarVenda(input: CancelarVendaInput): Result<Sale> {
       d.prepare(
         `INSERT INTO audit_log (ator, acao, entidade, entidade_id, detalhe_json, criado_em)
          VALUES (?, 'Cancel Sale', 'Sale', ?, ?, ?)`
-      ).run(input.operador.trim(), input.saleId, JSON.stringify({ motivo: input.motivo, valorDevolvido }), ts);
+      ).run(input.operador.trim(), input.saleId, JSON.stringify({ motivo: input.motivo, valorDevolvido, devolverEstoque: input.devolverEstoque !== false }), ts);
 
       registrarChave(d, escopoChave, input.idempotencyKey, input.saleId, ts);
 
@@ -1035,6 +1039,7 @@ export interface EstornarItensInput {
   idempotencyKey: string;
   itens: Array<{ saleItemId: string; quantidade: number }>;
   motivo: string;
+  devolverEstoque?: boolean;
   operador: string;
 }
 
@@ -1044,6 +1049,7 @@ export function estornarItens(input: EstornarItensInput): Result<Sale> {
   if (!input.saleId) return fail('VALIDACAO', 'Venda é obrigatória');
   if (!input.idempotencyKey?.trim()) return fail('VALIDACAO', 'Chave de idempotência é obrigatória');
   if (!input.motivo?.trim()) return fail('VALIDACAO', 'Motivo do estorno é obrigatório');
+  if (input.devolverEstoque !== undefined && typeof input.devolverEstoque !== 'boolean') return fail('VALIDACAO', 'Informe se os produtos devem voltar ao estoque');
   if (!input.operador?.trim()) return fail('VALIDACAO', 'Operador é obrigatório');
   if (!Array.isArray(input.itens) || input.itens.length === 0) {
     return fail('VALIDACAO', 'Selecione ao menos 1 item para estornar');
@@ -1108,22 +1114,24 @@ export function estornarItens(input: EstornarItensInput): Result<Sale> {
         const proporcao = estorno.quantidade / quantidade;
         valorDevolvido += Math.round(Number(item.total_centavos) * proporcao);
 
-        devolverEstoqueItem(
-          d,
-          {
-            id: String(item.id),
-            saleId: input.saleId,
-            product_id: String(item.product_id),
-            quantidade,
-            quantidade_estornada: jaEstornado,
-            total_centavos: Number(item.total_centavos),
-            tipo_venda: String(item.tipo_venda),
-          },
-          estorno.quantidade,
-          input.motivo.trim(),
-          `${input.idempotencyKey}:est`,
-          ts
-        );
+        if (input.devolverEstoque !== false) {
+          devolverEstoqueItem(
+            d,
+            {
+              id: String(item.id),
+              saleId: input.saleId,
+              product_id: String(item.product_id),
+              quantidade,
+              quantidade_estornada: jaEstornado,
+              total_centavos: Number(item.total_centavos),
+              tipo_venda: String(item.tipo_venda),
+            },
+            estorno.quantidade,
+            input.motivo.trim(),
+            `${input.idempotencyKey}:est`,
+            ts
+          );
+        }
 
         d.prepare(
           'UPDATE sale_items SET quantidade_estornada = quantidade_estornada + ? WHERE id = ?'
@@ -1158,7 +1166,7 @@ export function estornarItens(input: EstornarItensInput): Result<Sale> {
       d.prepare(
         `INSERT INTO audit_log (ator, acao, entidade, entidade_id, detalhe_json, criado_em)
          VALUES (?, 'Partial Return', 'Sale', ?, ?, ?)`
-      ).run(input.operador.trim(), input.saleId, JSON.stringify({ valorDevolvido }), ts);
+      ).run(input.operador.trim(), input.saleId, JSON.stringify({ valorDevolvido, devolverEstoque: input.devolverEstoque !== false }), ts);
 
       registrarChave(d, escopoChave, input.idempotencyKey, input.saleId, ts);
 

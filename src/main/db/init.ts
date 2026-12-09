@@ -4,10 +4,16 @@
  */
 
 import Database from 'better-sqlite3';
+import { app } from 'electron';
 import { getDb, withTransaction } from './db';
 import { MIGRATIONS, CURRENT_VERSION } from './migrations';
 
 const NOW = () => new Date().toISOString();
+
+/** Nome inicial configurável sem acoplar a aplicação a um estabelecimento. */
+export function getNomeLojaPadrao(): string {
+  return process.env.SHOP_NAME?.trim() || 'Empório Nature';
+}
 
 function applyMigrations(db: Database.Database): void {
   const row = db.pragma('user_version', { simple: true }) as number;
@@ -39,7 +45,7 @@ function seedIfEmpty(db: Database.Database): void {
         whatsapp_ativo, alerta_validade_dias_padrao, estoque_baixo_padrao, atualizado_em)
        VALUES (1, ?, ?, ?, ?, ?, 0, 7, 5, ?)`
     ).run(
-      'Empório Natural',
+      getNomeLojaPadrao(),
       null,
       null,
       null,
@@ -99,7 +105,11 @@ function seedIfEmpty(db: Database.Database): void {
       { id: 'prd-pimenta', nome: 'Pimenta-do-Reino (granel)', cat: 'cat-tempero', tipo: 'G', precoKgCentavos: 3200, custo: 1500, qtd: 500, min: 100, lote: 'LT-2026-002', validade: '2026-12-15', alertaDias: 5 },
     ];
 
-    for (const p of produtos) {
+    // Produtos fictícios existem somente em desenvolvimento e testes. O instalador
+    // de produção inicia com catálogo vazio, pronto para o cadastro real da loja.
+    const incluirProdutosDemo = !app.isPackaged || process.env.EMPORIO_SEED_DEMO === 'true';
+    if (incluirProdutosDemo) {
+      for (const p of produtos) {
       insProd.run(
         p.id,
         p.nome,
@@ -131,6 +141,7 @@ function seedIfEmpty(db: Database.Database): void {
       } else {
         insMov.run(p.id, null, p.qtd, 'Entrada inicial (seed)', now);
       }
+      }
     }
 
     // Contador de vendas diárias
@@ -139,7 +150,7 @@ function seedIfEmpty(db: Database.Database): void {
     d.prepare(
       `INSERT INTO audit_log (ator, acao, entidade, entidade_id, detalhe_json, criado_em)
        VALUES (?, 'Sistema', 'Seed', null, ?, ?)`
-    ).run('Sistema', JSON.stringify({ msg: 'Banco inicializado com dados de exemplo' }), now);
+    ).run('Sistema', JSON.stringify({ msg: incluirProdutosDemo ? 'Banco inicializado com dados de demonstração' : 'Banco de produção inicializado sem produtos de demonstração' }), now);
   });
 }
 
@@ -147,4 +158,11 @@ export function initDb(): void {
   const db = getDb();
   applyMigrations(db);
   seedIfEmpty(db);
+
+  // Migra somente o nome padrão legado; nomes personalizados pelo lojista são preservados.
+  withTransaction(db, (d) => {
+    d.prepare(
+      "UPDATE settings SET nome_loja = ? WHERE id = 1 AND nome_loja = 'Empório Natural'"
+    ).run(getNomeLojaPadrao());
+  });
 }
