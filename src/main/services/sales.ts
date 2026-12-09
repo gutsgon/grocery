@@ -617,8 +617,8 @@ export function confirmarVenda(input: ConfirmarVendaInput): Result<Sale> {
            VALUES (?, 'RECEBER', ?, 'Venda fiada', ?, ?, date(?, '+7 days'), 'ABERTA', ?, ?, ?, ?)`
         ).run(
           crypto.randomUUID(),
-          `Venda ${numero} — ${input.clienteNome?.trim()}`,
-          input.clienteTelefone?.trim() || null,
+          `Venda ${numero}`,
+          input.clienteNome?.trim() || null,
           total,
           hojeLocalISO(),
           saleId,
@@ -880,8 +880,8 @@ export function alterarVenda(input: AlterarVendaInput): Result<Sale> {
            VALUES (?, 'RECEBER', ?, 'Venda fiada', ?, ?, date(?, '+7 days'), 'ABERTA', ?, ?, ?, ?)`
         ).run(
           crypto.randomUUID(),
-          `Venda ${numero} — ${input.clienteNome?.trim() || 'Cliente'}`,
-          input.clienteTelefone?.trim() || null,
+          `Venda ${numero}`,
+          input.clienteNome?.trim() || null,
           total,
           hojeLocalISO(),
           input.saleId,

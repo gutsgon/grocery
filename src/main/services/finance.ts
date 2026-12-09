@@ -256,7 +256,7 @@ export function getResumoFinanceiro(): ResumoFinanceiro {
     .prepare(
       `SELECT COALESCE(SUM(total_centavos), 0) AS total
        FROM sales
-       WHERE status = 'CONFIRMADA' AND date(criado_em) = ?`
+       WHERE status = 'CONFIRMADA' AND date(criado_em, 'localtime') = ?`
     )
     .get(hoje) as { total: number };
   const vendasHojeCentavos = Number(vendasHoje.total);
@@ -316,12 +316,20 @@ export function calcularEsperadoCaixa(db: Database.Database, sessionId: string):
   return abertura + Number(resumo.entradas || 0) - Number(resumo.saidas || 0);
 }
 
+/** Data local (YYYY-MM-DD) de hoje + N dias — usada nos vencimentos. */
+function localMaisDias(dias: number): string {
+  const d = new Date();
+  d.setHours(12, 0, 0, 0);
+  d.setDate(d.getDate() + dias);
+  const mes = String(d.getMonth() + 1).padStart(2, '0');
+  const dia = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${mes}-${dia}`;
+}
+
 export function listProximasMovimentacoes(dias = 7): Expense[] {
   const db = getDb();
   const hoje = hojeLocalISO();
-  const limite = new Date(Date.now() + dias * 24 * 60 * 60 * 1000)
-    .toISOString()
-    .split('T')[0];
+  const limite = localMaisDias(dias);
 
   const rows = db
     .prepare(
