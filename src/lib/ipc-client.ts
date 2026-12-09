@@ -17,6 +17,11 @@ import {
   type PDVEstornarItensReq,
   type PDVAbrirCaixaReq,
   type PDVFecharCaixaReq,
+  type GestaoResolverAlertaReq,
+  type GestaoAbrirWhatsappReq,
+  type GestaoWhatsappSalvarReq,
+  type SalvarConfigReq,
+  type StatusOutbox,
 } from '../ipc-contract';
 import type { Result } from './result';
 import { fail } from './result';
@@ -24,7 +29,8 @@ import { fail } from './result';
 interface ElectronAPI {
   invoke<T = unknown>(channel: string, payload?: unknown): Promise<T>;
   on(channel: string, listener: (event: unknown, payload: unknown) => void): () => void;
-  openGestao(): Promise<{ opened: boolean }>;
+  /** Abre a janela Gestão; `rota` opcional (ex.: "alertas"). */
+  openGestao(rota?: string): Promise<{ opened: boolean }>;
   printReceipt(options?: Record<string, unknown>): Promise<{ success: boolean; failureReason?: string }>;
 }
 
@@ -103,17 +109,36 @@ export const ipcPdv = {
 
 export const ipcGestao = {
   configLer: () => call(IPC_GESTAO.configLer),
+  configSalvar: (req: SalvarConfigReq) => call(IPC_GESTAO.configSalvar, req),
   alertasListar: () => call(IPC_GESTAO.alertasListar),
   alertasGerar: () => call(IPC_GESTAO.alertasGerar),
+  /** Dispensa o alerta do dia ou ajusta o estoque (Spec 04 §3). */
+  alertasResolver: (req: GestaoResolverAlertaReq) => call(IPC_GESTAO.alertasResolver, req),
+  outboxListar: (req?: { status?: StatusOutbox; limite?: number }) =>
+    call(IPC_GESTAO.outboxListar, req),
+  outboxReenviar: (req: { id: number }) => call(IPC_GESTAO.outboxReenviar, req),
+  /** Abre o link wa.me da mensagem (envio manual). */
+  outboxAbrirWhatsapp: (req: GestaoAbrirWhatsappReq) =>
+    call(IPC_GESTAO.outboxAbrirWhatsapp, req),
+  /** Confirmação manual do envio (provider MANUAL). */
+  outboxMarcarEnviado: (req: { id: number }) => call(IPC_GESTAO.outboxMarcarEnviado, req),
+  whatsappStatus: () => call(IPC_GESTAO.whatsappStatus),
+  whatsappSalvar: (req: GestaoWhatsappSalvarReq) => call(IPC_GESTAO.whatsappSalvar, req),
 };
 
 /* ── Utilidades de janela ─────────────────────────────────────── */
 
-export async function abrirJanelaGestao(): Promise<boolean> {
+/**
+ * Abre (ou foca) a janela Gestão.
+ *
+ * `rota` é opcional: `alertas`, `financeiro`, `produtos`… O main envia o
+ * evento `event:navegar` para a janela já aberta.
+ */
+export async function abrirJanelaGestao(rota?: string): Promise<boolean> {
   const api = typeof window !== 'undefined' ? window.electronAPI : undefined;
   if (!api) return false;
   try {
-    const resposta = await api.openGestao();
+    const resposta = await api.openGestao(rota);
     return resposta?.opened === true;
   } catch {
     return false;
@@ -145,5 +170,21 @@ export function ouvirDataChanged(
     if (Array.isArray(entities)) {
       aoMudar(entities.filter((e): e is string => typeof e === 'string'));
     }
+  });
+}
+
+/**
+ * Assina o evento `event:navegar` — outra janela pede para abrir uma tela
+ * da Gestão (ex.: o badge de alertas do PDV).
+ */
+export function ouvirNavegar(aoNavegar: (rota: string) => void): () => void {
+  const api = typeof window !== 'undefined' ? window.electronAPI : undefined;
+  if (!api) return () => undefined;
+  return api.on('event:navegar', (_event, payload) => {
+    const rota =
+      payload && typeof payload === 'object' && 'rota' in payload
+        ? (payload as { rota?: unknown }).rota
+        : undefined;
+    if (typeof rota === 'string' && rota.length > 0) aoNavegar(rota);
   });
 }

@@ -17,7 +17,7 @@ import type {
   ShopSettings,
 } from '../../types';
 import { ipcPdv, ipcGestao, abrirJanelaGestao, imprimirCupom, ouvirDataChanged } from '../../lib/ipc-client';
-import { mensagemErro, tituloErro } from '../../lib/erros';
+import { mensagemErro, tituloErro, textoAvisoAlertas } from '../../lib/erros';
 import { criarHandlerAtalhos } from '../../lib/atalhos';
 import { Banner } from '../../components/ui/Banner';
 import { ToastArea, type ToastItem } from '../../components/ui/Toast';
@@ -99,6 +99,11 @@ export const AppPDV: React.FC = () => {
 
   // ── Mensagens ──
   const [banner, setBanner] = React.useState<BannerErro | null>(null);
+  /**
+   * Aviso **não intrusivo** de alertas (Spec 04 §3).
+   * Nunca é modal: aparece como faixa e some sozinho — a venda continua.
+   */
+  const [avisoAlertas, setAvisoAlertas] = React.useState<string | null>(null);
   const [toasts, setToasts] = React.useState<ToastItem[]>([]);
   const [enviando, setEnviando] = React.useState(false);
 
@@ -177,7 +182,10 @@ export const AppPDV: React.FC = () => {
       ipcGestao.configLer(),
     ]);
     if (sessaoResultado.ok) setSessao(sessaoResultado.data);
-    if (alertasResultado.ok) setAlertas(alertasResultado.data);
+    if (alertasResultado.ok) {
+      setAlertas(alertasResultado.data);
+      setAvisoAlertas(textoAvisoAlertas(alertasResultado.data));
+    }
     if (configResultado.ok) setConfig(configResultado.data);
   }, []);
 
@@ -201,7 +209,10 @@ export const AppPDV: React.FC = () => {
       if (entities.includes('caixa')) void carregarCabecalho();
       if (entities.includes('alertas') || entities.includes('outbox')) {
         void ipcPdv.alertasResumo().then((r) => {
-          if (r.ok) setAlertas(r.data);
+          if (r.ok) {
+            setAlertas(r.data);
+            setAvisoAlertas(textoAvisoAlertas(r.data));
+          }
         });
       }
     });
@@ -591,10 +602,7 @@ export const AppPDV: React.FC = () => {
         relogio={relogio}
         aoAbrirGestao={() => void abrirJanelaGestao()}
         aoAlternarCaixa={() => setModal('caixa')}
-        aoVerAlertas={() => setBanner({
-          titulo: 'Alertas',
-          mensagem: `${alertas.estoqueBaixo} produto(s) com estoque baixo e ${alertas.validadeProxima} de validade.`,
-        })}
+        aoVerAlertas={() => void abrirJanelaGestao('alertas')}
       />
 
       {banner && (
@@ -603,6 +611,18 @@ export const AppPDV: React.FC = () => {
             titulo={banner.titulo}
             mensagem={banner.mensagem}
             onFechar={() => setBanner(null)}
+          />
+        </div>
+      )}
+
+      {/* Aviso não intrusivo de alertas (Spec 04 §3): nunca modal durante a venda. */}
+      {!banner && avisoAlertas && (
+        <div className="px-6 pt-4">
+          <Banner
+            tom="aviso"
+            titulo="Alertas"
+            mensagem={avisoAlertas}
+            onFechar={() => setAvisoAlertas(null)}
           />
         </div>
       )}

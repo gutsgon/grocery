@@ -67,11 +67,15 @@ export const IPC_GESTAO = {
   outboxClaim: 'gestao:outbox:claim',
   outboxMarcarEnviado: 'gestao:outbox:marcarEnviado',
   outboxMarcarFalha: 'gestao:outbox:marcarFalha',
+  outboxAbrirWhatsapp: 'gestao:outbox:abrirWhatsapp',
+  whatsappStatus: 'gestao:whatsapp:status',
+  whatsappSalvar: 'gestao:whatsapp:salvar',
   configLer: 'gestao:config:ler',
   configSalvar: 'gestao:config:salvar',
   backupCriar: 'gestao:backup:criar',
   alertasListar: 'gestao:alertas:listar',
   alertasGerar: 'gestao:alertas:gerar',
+  alertasResolver: 'gestao:alertas:resolver',
 } as const;
 
 export type IPCChannel =
@@ -83,6 +87,12 @@ export type IPCChannel =
 export type FormaPagamento = 'DINHEIRO' | 'PIX' | 'CARTAO' | 'FIADO';
 export type StatusFinanceiro = 'ABERTA' | 'QUITADA' | 'CANCELADA';
 export type StatusOutbox = 'PENDENTE' | 'ENVIANDO' | 'ENVIADO' | 'FALHA' | 'CANCELADO';
+
+/** Tipo de alerta interno (não confundir com o status do outbox). */
+export type TipoAlerta = 'ESTOQUE_BAIXO' | 'VALIDADE_PROXIMA' | 'VALIDADE_VENCIDA';
+
+/** Provider de WhatsApp em uso (Spec 04 §4). */
+export type ProviderWhatsApp = 'CLOUD_API' | 'MANUAL';
 
 export interface MovimentoCaixaResumo {
   entradasCentavos: number;
@@ -98,14 +108,30 @@ export interface ResumoFinanceiro {
   caixaAtualCentavos: number;
 }
 
+/**
+ * Alerta interno exibido na tela de Alertas (Gestão) e no badge do PDV.
+ *
+ * `dedupeKey` identifica o alerta no dia (data local da loja).
+ */
 export interface AlertaListado {
-  tipo: string;
+  tipo: TipoAlerta;
   produtoId: string;
   produtoNome: string;
+  /** Código do lote (apenas em alertas de validade). */
   lote?: string;
+  /** Id do lote (apenas em alertas de validade). */
+  loteId?: string;
+  /** Validade do lote em YYYY-MM-DD (apenas em alertas de validade). */
+  validade?: string;
+  /** Dias restantes até a validade (negativo = já vencido). */
   dias?: number;
+  /** Quantidade atual (gramas para G, unidades para UN). */
   quantidade: number;
+  /** Estoque mínimo que dispara o alerta (apenas estoque baixo). */
+  quantidadeMinima?: number;
   dedupeKey: string;
+  /** true quando o dono já dispensou/resolvou este alerta hoje. */
+  resolvido?: boolean;
 }
 
 export interface ResumoAlertasGerados {
@@ -255,6 +281,65 @@ export interface GestaoQuitarFinanceiroReq {
   operador: string;
 }
 
+/* ── Spec 04: alertas, outbox e WhatsApp ───────────────────────── */
+
+/** Ações possíveis ao resolver um alerta. */
+export type AtoResolverAlerta = 'DISPENSAR' | 'AJUSTAR_ESTOQUE';
+
+export interface GestaoResolverAlertaReq {
+  /** Chave do alerta (dedupe do dia). */
+  dedupeKey: string;
+  ato: AtoResolverAlerta;
+  /**
+   * Quantidade a adicionar ao estoque (apenas `AJUSTAR_ESTOQUE`).
+   * Em produtos granel (G) a quantidade é em gramas.
+   */
+  quantidade?: number;
+  /** Motivo/observação da resolução (opcional). */
+  observacao?: string;
+  ator: string;
+}
+
+export interface GestaoAbrirWhatsappReq {
+  /** Id do item da fila. */
+  id: number;
+}
+
+/**
+ * Estado da integração WhatsApp.
+ *
+ * O token NUNCA é devolvido — apenas se está configurado.
+ */
+export interface GestaoWhatsappStatus {
+  /** Há rede? (checagem no main, cache de 10 s) */
+  online: boolean;
+  /** Provider em uso: `MANUAL` é o padrão quando não há token configurado. */
+  provider: ProviderWhatsApp;
+  /** Telefone da loja configurado (E.164). */
+  telefone?: string;
+  /** Envio automático ativo. */
+  ativo: boolean;
+  /** Token da Cloud API configurado (boolean — nunca o valor). */
+  tokenConfigurado: boolean;
+  /** `phone_number_id` configurado. */
+  phoneNumberId?: string;
+  /** Itens na fila aguardando envio. */
+  pendentes: number;
+  /** Itens que falharam (aguardando reenvio manual). */
+  falhas: number;
+}
+
+export interface GestaoWhatsappSalvarReq {
+  /** Telefone da loja em E.164 (ex.: +5511999999999). */
+  telefone?: string;
+  /** Liga/desliga o envio automático. */
+  ativo: boolean;
+  /** Token da Cloud API — em branco mantém o token atual. */
+  token?: string;
+  /** `phone_number_id` da Meta. */
+  phoneNumberId?: string;
+}
+
 /* ── Respostas por canal ──────────────────────────────────────── */
 
 export type IPCHandlers = {
@@ -324,6 +409,12 @@ export type IPCHandlers = {
   [IPC_GESTAO.outboxMarcarFalha]: (req: { id: number; erro: string; tentativas?: number }) => Promise<
     Result<void>
   >;
+  [IPC_GESTAO.outboxAbrirWhatsapp]: (req: GestaoAbrirWhatsappReq) => Promise<Result<void>>;
+  [IPC_GESTAO.whatsappStatus]: () => Promise<Result<GestaoWhatsappStatus>>;
+  [IPC_GESTAO.whatsappSalvar]: (req: GestaoWhatsappSalvarReq) => Promise<
+    Result<GestaoWhatsappStatus>
+  >;
+  [IPC_GESTAO.alertasResolver]: (req: GestaoResolverAlertaReq) => Promise<Result<void>>;
   [IPC_GESTAO.configLer]: () => Promise<Result<ShopSettings>>;
   [IPC_GESTAO.configSalvar]: (req: SalvarConfigReq) => Promise<Result<ShopSettings>>;
   [IPC_GESTAO.backupCriar]: () => Promise<Result<{ caminho: string }>>;
@@ -334,6 +425,14 @@ export type IPCHandlers = {
 /* ── Evento main → renderer (invalidar cache entre janelas) ───── */
 
 export const IPC_EVENT_DATA_CHANGED = 'event:data-changed';
+
+/** Evento de navegação: o PDV pede a Gestão para abrir uma tela. */
+export const IPC_EVENT_NAVEGAR = 'event:navegar';
+
+export interface NavegarPayload {
+  /** Rota da Gestão: `dashboard` | `alertas` | `financeiro` | … */
+  rota: string;
+}
 
 export type EntidadeAlterada =
   | 'produtos'
