@@ -1,6 +1,6 @@
 # Spec 05 — Financeiro Simples + UX Acessível da Janela Gestão
 
-**Status:** Pronta para implementação · **Depende de:** Spec 02 (finance_entries, vendas, caixa) + Spec 01 (janela Gestão) · **Branch/worktree:** `wt-financeiro-ui` (`feature/05-financeiro-ux`)
+**Status:** Implementada e validada localmente · **Depende de:** Spec 02 (finance_entries, vendas, caixa, estoque) + Spec 01 (janelas PDV/Gestão) · **Branch/worktree:** `wt-financeiro-ui` (`feature/05-financeiro-ux`)
 
 ## 1. Objetivo
 Dar ao dono uma visão de 5 segundos sobre o dinheiro do empório e permitir lançar/baixar contas — com a mesma base SQLite, sem planilha e sem jargão contábil.
@@ -52,3 +52,20 @@ Dar ao dono uma visão de 5 segundos sobre o dinheiro do empório e permitir lan
 - Nenhum texto em inglês, nenhuma moeda != BRL, nenhum GST/UPI.
 - Fluxo "lançar conta → ver no card → quitar → some do a receber/pagar" completo e testado.
 - E2E de acessibilidade sem violações críticas; teclado funcional.
+
+## 8. Catálogo, lotes e entrada de estoque
+
+- O estoque não pode ser alterado pela edição normal do cadastro. A edição altera apenas os dados cadastrais; toda alteração de saldo deve gerar movimento no ledger `stock_movements` e atualizar `products.estoque_atual` na mesma transação.
+- Produto UN sem lotes pode receber entrada direta no estoque. Se já possui lotes, a entrada deve apontar para um lote existente ou criar um novo.
+- Produto vendido por peso (G) sempre exige lote. Um lote novo precisa de validade ou usar o código explícito `SEM-VALIDADE`. Quantidades G são registradas em gramas inteiras.
+- A entrada deve aceitar produto com estoque zero, atualizar o saldo, registrar movimento e auditoria, e ser idempotente.
+- O custo informado para um lote novo é digitado em reais (pt-BR) e armazenado em centavos. O custo do lote existente não é alterado por uma entrada de reposição.
+- Após uma entrada confirmada, o formulário limpa a quantidade e os campos do lote novo para reduzir o risco de registrar a mesma mercadoria novamente.
+
+### Testes obrigatórios de estoque
+1. Criar produto UN com estoque zero, registrar primeira entrada sem lote e confirmar saldo, ledger e movimento com `batch_id = null`.
+2. Criar produto G com estoque zero, registrar entrada criando lote com validade e confirmar saldo do produto, quantidade do lote e custo em centavos.
+3. Rejeitar entrada G sem lote e rejeitar cadastro G com estoque inicial positivo sem lote.
+4. Repetir a mesma chave de idempotência não duplica entrada nem lote.
+5. Produto com lotes deve receber entrada em lote pertencente ao próprio produto; lote de outro produto é rejeitado.
+6. Após sucesso, o formulário não mantém a quantidade anterior preenchida.

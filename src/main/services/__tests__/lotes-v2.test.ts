@@ -361,6 +361,41 @@ describe('Idempotência das operações de venda', () => {
     expect(getProductById(pid)!.estoqueAtual).toBe(8);
   });
 
+  it('não permite mudar produto com estoque de UN para G', () => {
+    const pid = criarProdutoUN('Produto com saldo', 1000, 5);
+    const resultado = saveProduct(
+      { id: pid, nome: 'Produto com saldo', tipoVenda: 'G', precoVendaCentavos: 4000, estoqueAtual: 0 },
+      'op'
+    );
+
+    expect(resultado.ok).toBe(false);
+    expect((resultado as any).error.code).toBe('VALIDACAO');
+    expect(getProductById(pid)!.estoqueAtual).toBe(5);
+  });
+
+  it('produto vendido por peso não pode ser criado com estoque inicial sem lote', () => {
+    const resultado = saveProduct(
+      { nome: 'Granel inicial inválido', tipoVenda: 'G', precoVendaCentavos: 4000, estoqueAtual: 500 },
+      'op'
+    );
+
+    expect(resultado.ok).toBe(false);
+    expect((resultado as any).error.code).toBe('VALIDACAO');
+  });
+
+  it('produto vendido por peso não recebe entrada sem lote', () => {
+    const pid = criarProdutoG('Granel sem lote');
+    const resultado = entradaEstoque(
+      { productId: pid, quantidade: 500, idempotencyKey: 'granel-sem-lote' },
+      'op'
+    );
+
+    expect(resultado.ok).toBe(false);
+    expect((resultado as any).error.code).toBe('VALIDACAO');
+    expect(getProductById(pid)!.estoqueAtual).toBe(0);
+    expect(getStockMovements(pid)).toHaveLength(0);
+  });
+
   it('entrada de estoque com a mesma chave não duplica o lote', () => {
     const pid = criarProdutoUN('Entrada', 1000, 0);
     const r1 = entradaEstoque(

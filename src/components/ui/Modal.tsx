@@ -39,6 +39,11 @@ export const Modal: React.FC<ModalProps> = ({
   const tituloId = React.useId();
   const descricaoId = React.useId();
 
+  // O `onFechar` muda de identidade a cada render do pai; guardamos a versão
+  // mais recente numa ref para que o listener de teclado nunca fique velho.
+  const onFecharRef = useRef(onFechar);
+  onFecharRef.current = onFechar;
+
   React.useEffect(() => {
     if (!aberto) return;
     const anterior = document.activeElement as HTMLElement | null;
@@ -53,6 +58,14 @@ export const Modal: React.FC<ModalProps> = ({
     focoInicial?.focus();
 
     function aoTeclar(event: KeyboardEvent) {
+      // `Esc` fecha o modal (Spec 05 §3). Só o modal aberto responde — os
+      // atalhos do app (F2/F4/F9) continuam bloqueados enquanto ele existe.
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        onFecharRef.current();
+        return;
+      }
       if (event.key !== 'Tab' || !containerRef.current) return;
       const focaveis = Array.from(
         containerRef.current.querySelectorAll<HTMLElement>(

@@ -228,3 +228,109 @@
   continuam sendo gerados normalmente.
 - **Motivo:** spec 04 §4 — "`whatsapp_ativo=0` → enfileira? **Decisão: não
   enfileira** (evita lixo); alertas internos continuam".
+
+---
+
+## 2026-12-09 — Spec 05 (Financeiro simples + UX acessível da Gestão) — Agente: Spec 05
+
+### D-027 — Saldo previsto = (a receber − a pagar) + caixa atual
+- **Decisão:** o card "Saldo Previsto" soma as contas abertas (a receber
+  menos a pagar) **mais** o saldo da sessão de caixa aberta. A sub-legenda do
+  card mostra "inclui caixa: R$ X" com o valor do caixa isolado.
+- **Motivo:** spec 05 §2 — "**Decisão:** `saldo_previsto = (a_receber −
+  a_pagar) + caixa_atual`, com legenda 'inclui caixa'. Exibir também
+  `caixa_atual` em subtexto".
+
+### D-028 — "Vendas (hoje)" e vencimentos usam o dia LOCAL
+- **Decisão:** o card "Vendas (hoje)" filtra com
+  `date(criado_em, 'localtime') = hojeLocalISO()`; "próximas movimentações"
+  (7 dias) também compara no dia local. O banco continua gravando o
+  instante em ISO-8601 UTC — a conversão acontece só na consulta.
+- **Motivo:** spec 05 §2 ("com `date(criado_em)=hoje` (local)") e §6.3
+  ("timezone local"). Sem o `localtime`, uma venda das 21h em São Paulo
+  (UTC-3) cairia no dia seguinte e o card viraria errado.
+
+### D-029 — Venda FIADO vira conta a receber (e não despesa)
+- **Decisão:** ao confirmar uma venda com `formaPagamento = 'FIADO'`, a
+  venda grava `sale_items.descricao = "Venda <n>"`,
+  `sale_items.contraparte = clienteNome` e
+  `sale_items.categoria = "Venda fiada"` e cria uma `finance_entries` do
+  tipo `RECEBER` ligada à venda. Cancelar a venda cancela a conta; não há
+  tabela de despesas separada (a `categoria` vira coluna TEXT opcional em
+  `finance_entries`).
+- **Motivo:** spec 05 §4 ("Venda `FIADO` cria `RECEBER` automaticamente
+  (Spec 02); cancelamento da venda cancela a conta") e §2 (decisão sobre
+  `categoria`).
+
+### D-030 — Foco inicial do modal e `Enter` que salva
+- **Decisão:** o `Modal` dá prioridade ao elemento com `[data-foco-inicial]`
+  (quando existe) sobre o primeiro focável — o foco inicial do modal de
+  conta é o campo Descrição, o do modal de produto é o campo Nome. O botão
+  "Salvar conta"/"Salvar produto" usa `type="submit"` +
+  `form="form-conta"`/`form="form-produto"`, de modo que `Enter` em
+  qualquer campo do formulário dispara a validação e o salvamento.
+- **Motivo:** spec 05 §3 — "Todo formulário: label visível …, foco no
+  primeiro inválido, `Enter` salva, `Esc` fecha".
+
+### D-031 — `Esc` fecha o modal e os avisos usam `aria-live`
+- **Decisão:** o `Modal` (componente compartilhado) trata `Esc` para fechar,
+  em fase de captura, e devolve o foco ao elemento que o abriu. A Gestão
+  usa o `ToastArea` (já existente, `aria-live="polite"`) para os avisos de
+  sucesso — nada de `alert()`/`confirm()` nativos.
+- **Motivo:** spec 05 §3 — "`Esc` fecha", "`aria-live` para toasts" e
+  "Confirmações destrutivas … em modal".
+
+### D-032 — `input[type=date]` em pt-BR digita DDMMAAAA
+- **Decisão:** nos testes E2E o campo de data recebe os dígitos na ordem
+  `DDMMAAAA` (é a ordem dos segmentos do input date no locale pt-BR do
+  Chromium). O valor no DOM continua sendo `YYYY-MM-DD`.
+- **Motivo:** o E2E da Spec 05 (fluxo só de teclado) digita a data
+  diretamente; digitar `AAAA-MM-DD` no input segmentado não funciona.
+
+### D-033 — axe-core é injetado via CDP nos testes E2E
+- **Decisão:** o `axe-core` é avaliado pelo debugger do CDP
+  (`Runtime.evaluate`) dentro da página Electron, em vez do builder
+  `newPage()` do `@axe-core/playwright` (o Electron não permite abrir uma
+  nova página pelo contexto) e em vez de `<script>` inline (a CSP do app
+  bloqueia).
+- **Motivo:** spec 05 §6.5 — "axe-core no Playwright, zero violações
+  críticas". A injeção por CDP contorna as duas restrições sem afrouxar a
+  CSP do app.
+
+### D-034 — A paleta terracota vive no `@theme` do Tailwind
+- **Decisão:** as cores da paleta verde/terracota sobre neutro claro são
+  declaradas no `@theme` de `src/index.css` (ex.: `bg-terracotta-100`), e
+  `src/main.tsx` importa `./index.css`.
+- **Motivo:** spec 05 §3 — "Paleta: verde/terracota sobre neutro claro;
+  contraste AA". Sem o import do CSS, o build de produção saía **sem
+  nenhum estilo** (o bundle JS era gerado, mas o `index.css` não entrava
+  no `dist`).
+
+### D-035 — Busca do catálogo sem acento, no SQL
+- **Decisão:** a pesquisa do Catálogo compara a coluna `nome` com os
+  diacríticos removidos por `replace` aninhado no SQLite (o SQLite não tem
+  `unaccent`) e também casa com o código de barras. Filtros disponíveis:
+  texto, categoria, situação (ativo/inativo/todos) e estoque baixo.
+- **Motivo:** o dono digita "cafe" e precisa achar "Café"; o filtro é
+  server-side (SQL parametrizado), sem trazer o catálogo inteiro ao renderer.
+
+### D-036 — Relatórios: somente vendas CONFIRMADA e janela fixa de dias
+- **Decisão:** "Vendas por dia", "Top 10 produtos" e "Vendas por forma de
+  pagamento" consideram **apenas** vendas com `status = 'CONFIRMADA'` (a
+  janela é a mesma: `dias` dias terminando hoje, no dia local). `porDia`
+  devolve **exatamente `dias` linhas** — os dias sem venda entram com
+  zero, para o gráfico não ter buracos. `topProdutos` ignora itens
+  substituídos (`sale_items.substituido = 1`) e `porFormaPagamento`
+  devolve sempre as 4 formas (`DINHEIRO`, `PIX`, `CARTAO`, `FIADO`), com
+  zeros quando não houve venda.
+- **Motivo:** spec 05 §5 ("vendas por dia (7/30 dias), top 10 produtos,
+  vendas por forma de pagamento") e §6.1 ("somas apenas `CONFIRMADA`").
+  As barras são CSS simples e **sempre** exibem o valor em texto ao lado.
+
+
+## 2026-12-09 — Spec 05 (Catálogo + entrada de estoque) — Agente: Implementação
+
+### D-037 — Estoque só muda por entrada/saída registrada no ledger
+- **Decisão:** editar um produto não altera `estoque_atual`. Produto UN sem lotes pode receber entrada direta; produto com lotes e todo produto G devem endereçar a entrada a um lote. Para G, lote novo exige validade ou o código explícito `SEM-VALIDADE`. Produto G não pode ser criado com estoque inicial positivo sem lote.
+- **Motivo:** Spec 02 §2, §7.2 e §10 — o ledger `stock_movements` é a fonte da verdade, estoque materializado é atualizado na mesma transação e G é controlado por gramas/lotes. Evita saldo G sem lote, que não poderia ser baixado de forma FEFO consistente.
+- **Decisão complementar:** o custo digitado ao criar lote é convertido de BRL para centavos; custo de lote existente permanece inalterado ao receber mais quantidade. Após sucesso, o formulário limpa a quantidade para reduzir duplicidade operacional. Ajustes de estoque de alerta para produto G sem lote conhecido criam um lote explícito `SEM-VALIDADE`, para que o saldo continue baixável pelo FEFO.

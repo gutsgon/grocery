@@ -21,6 +21,7 @@
  */
 
 import Database from 'better-sqlite3';
+import { randomUUID } from 'node:crypto';
 import { getDb, withTransaction } from '../db/db';
 import type { WhatsAppOutboxItem, AlertaResumo } from '../../types';
 import type {
@@ -394,6 +395,7 @@ function aplicarEntradaEstoque(
   motivo: string
 ): void {
   let alvoLoteId: string | null = loteId ?? null;
+  let loteCriado = false;
 
   if (!alvoLoteId) {
     const lote = d
@@ -407,7 +409,30 @@ function aplicarEntradaEstoque(
     if (lote) alvoLoteId = lote.id;
   }
 
-  if (alvoLoteId) {
+  const produto = d
+    .prepare('SELECT tipo_venda, custo_centavos FROM products WHERE id = ?')
+    .get(produtoId) as { tipo_venda: string; custo_centavos: number } | undefined;
+
+  // Ajuste de produto a peso sem lote conhecido: registra explicitamente como
+  // SEM-VALIDADE, em vez de criar saldo G que não possa ser baixado por FEFO.
+  if (!alvoLoteId && produto?.tipo_venda === 'G') {
+    const loteSemValidade = d
+      .prepare('SELECT id FROM product_batches WHERE product_id = ? AND codigo_lote = ?')
+      .get(produtoId, 'SEM-VALIDADE') as { id: string } | undefined;
+    if (loteSemValidade) {
+      alvoLoteId = loteSemValidade.id;
+    } else {
+      alvoLoteId = randomUUID();
+      d.prepare(
+        `INSERT INTO product_batches
+          (id, product_id, codigo_lote, quantidade_inicial, quantidade_atual, validade, custo_centavos, recebido_em, criado_em)
+         VALUES (?, ?, 'SEM-VALIDADE', ?, ?, NULL, ?, ?, ?)`
+      ).run(alvoLoteId, produtoId, quantidade, quantidade, produto.custo_centavos, ts, ts);
+      loteCriado = true;
+    }
+  }
+
+  if (alvoLoteId && !loteCriado) {
     d.prepare(
       'UPDATE product_batches SET quantidade_atual = quantidade_atual + ? WHERE id = ?'
     ).run(quantidade, alvoLoteId);

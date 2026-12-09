@@ -49,13 +49,17 @@ export const IPC_PDV = {
 
 export const IPC_GESTAO = {
   produtosListar: 'gestao:produtos:listar',
+  produtosBuscar: 'gestao:produtos:buscar',
+  categoriasListar: 'gestao:categorias:listar',
   produtosSalvar: 'gestao:produtos:salvar',
   produtosDesativar: 'gestao:produtos:desativar',
   produtosDetalhe: 'gestao:produtos:detalhe',
   lotesListar: 'gestao:lotes:listar',
+  lotesListarTodos: 'gestao:lotes:listarTodos',
   lotesCriar: 'gestao:lotes:criar',
   estoqueEntrada: 'gestao:estoque:entrada',
   estoqueMovimentos: 'gestao:estoque:movimentos',
+  relatoriosVendas: 'gestao:relatorios:vendas',
   financeiroListar: 'gestao:financeiro:listar',
   financeiroSalvar: 'gestao:financeiro:salvar',
   financeiroQuitar: 'gestao:financeiro:quitar',
@@ -281,6 +285,69 @@ export interface GestaoQuitarFinanceiroReq {
   operador: string;
 }
 
+/* ── Spec 05: catálogo, lotes e relatórios ─────────────────────── */
+
+/** Filtros do catálogo de produtos (pesquisa + filtros da tela). */
+export interface GestaoProdutosFiltro {
+  /** Pesquisa por nome OU código de barras (parcial, sem acento). */
+  busca?: string;
+  /** Filtra por categoria. */
+  categoriaId?: string;
+  /** `true` = só ativos, `false` = só inativos, ausente = todos. */
+  ativo?: boolean;
+  /** Só produtos no ou abaixo do estoque mínimo. */
+  estoqueBaixo?: boolean;
+}
+
+/** Categoria do catálogo (somente leitura). */
+export interface GestaoCategoria {
+  id: string;
+  nome: string;
+}
+
+/** Lote com o nome do produto (para a tela "Lotes & Validade"). */
+export interface GestaoLoteListado {
+  id: string;
+  productId: string;
+  produtoNome: string;
+  codigoLote: string;
+  quantidadeInicial: number;
+  quantidadeAtual: number;
+  validade?: string;
+  custoCentavos: number;
+  recebidoEm: string;
+}
+
+/** Vendas de um dia (relatório "vendas por dia"). */
+export interface RelatorioVendaPorDia {
+  data: string;
+  totalCentavos: number;
+  quantidade: number;
+}
+
+/** Produto mais vendido (relatório "top 10 produtos"). */
+export interface RelatorioTopProduto {
+  productId: string;
+  nome: string;
+  quantidade: number;
+  totalCentavos: number;
+}
+
+/** Total por forma de pagamento (relatório "vendas por forma de pagamento"). */
+export interface RelatorioVendaPorForma {
+  forma: 'DINHEIRO' | 'PIX' | 'CARTAO' | 'FIADO';
+  totalCentavos: number;
+  quantidade: number;
+}
+
+/** Relatório mínimo de vendas (Spec 05 §5). */
+export interface RelatorioVendas {
+  dias: number;
+  porDia: RelatorioVendaPorDia[];
+  topProdutos: RelatorioTopProduto[];
+  porFormaPagamento: RelatorioVendaPorForma[];
+}
+
 /* ── Spec 04: alertas, outbox e WhatsApp ───────────────────────── */
 
 /** Ações possíveis ao resolver um alerta. */
@@ -370,12 +437,17 @@ export type IPCHandlers = {
   [IPC_PDV.lotesProduto]: (req: { productId: string }) => Promise<Result<ProductBatch[]>>;
 
   [IPC_GESTAO.produtosListar]: () => Promise<Result<Product[]>>;
+  [IPC_GESTAO.produtosBuscar]: (req?: GestaoProdutosFiltro) => Promise<Result<Product[]>>;
+  [IPC_GESTAO.categoriasListar]: () => Promise<Result<GestaoCategoria[]>>;
   [IPC_GESTAO.produtosSalvar]: (req: { product: SalvarProdutoReq; ator: string }) => Promise<
     Result<Product>
   >;
   [IPC_GESTAO.produtosDesativar]: (req: { id: string; ator: string }) => Promise<Result<void>>;
   [IPC_GESTAO.produtosDetalhe]: (req: { id: string }) => Promise<Result<Product>>;
   [IPC_GESTAO.lotesListar]: (req: { productId: string }) => Promise<Result<ProductBatch[]>>;
+  [IPC_GESTAO.lotesListarTodos]: (req?: { vencendoDias?: number }) => Promise<
+    Result<GestaoLoteListado[]>
+  >;
   [IPC_GESTAO.lotesCriar]: (req: GestaoLoteReq) => Promise<Result<ProductBatch>>;
   [IPC_GESTAO.estoqueEntrada]: (req: GestaoEntradaEstoqueReq) => Promise<Result<void>>;
   [IPC_GESTAO.estoqueMovimentos]: (req: { productId: string; limite?: number }) => Promise<
@@ -389,6 +461,7 @@ export type IPCHandlers = {
       }>
     >
   >;
+  [IPC_GESTAO.relatoriosVendas]: (req?: { dias?: number }) => Promise<Result<RelatorioVendas>>;
   [IPC_GESTAO.financeiroListar]: (req?: {
     tipo?: 'PAGAR' | 'RECEBER';
     status?: StatusFinanceiro;

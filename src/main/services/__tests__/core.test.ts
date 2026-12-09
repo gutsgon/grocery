@@ -76,11 +76,16 @@ function criarProdutoUN(nome = 'Item UN', estoque = 10, preco = 1000): string {
 
 function criarProdutoG(nome = 'Item G', estoque = 1000, precoKg = 4000): string {
   const r = saveProduct(
-    { nome, tipoVenda: 'G', precoVendaCentavos: precoKg, custoCentavos: 2000, estoqueAtual: estoque, ativo: true },
+    { nome, tipoVenda: 'G', precoVendaCentavos: precoKg, custoCentavos: 2000, estoqueAtual: 0, ativo: true },
     'op'
   );
   expect(r.ok).toBe(true);
-  return (r as any).data.id;
+  const id = (r as any).data.id as string;
+  if (estoque > 0) {
+    const lote = createBatch({ productId: id, codigoLote: 'SEM-VALIDADE', quantidade: estoque }, 'op');
+    expect(lote.ok).toBe(true);
+  }
+  return id;
 }
 
 /* ── Teste 1: Migração ───────────────────────────────────────── */
@@ -449,13 +454,15 @@ describe('Vendas', () => {
         tipoVenda: 'G',
         precoVendaCentavos: 3990, // R$ 39,90 por kg
         custoCentavos: 2000,
-        estoqueAtual: 1000,
+        estoqueAtual: 0,
         ativo: true,
       },
       'op'
     );
     expect(r.ok).toBe(true);
     const pid = (r as any).data.id;
+    const lote = createBatch({ productId: pid, codigoLote: 'SEM-VALIDADE', quantidade: 1000 }, 'op');
+    expect(lote.ok).toBe(true);
 
     const venda = confirmarVenda({
       idempotencyKey: 'round-001',

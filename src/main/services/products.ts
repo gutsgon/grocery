@@ -71,6 +71,65 @@ export interface ListProductsFilter {
   vencendoDias?: number;
 }
 
+/**
+ * Normaliza o texto de pesquisa: minúsculas e sem acento.
+ *
+ * O dono digita "cafe" e precisa achar "Café"; digita "acucar" e acha
+ * "Açúcar". O `LIKE` do SQLite só casa ASCII, então a comparação é feita
+ * sobre a coluna já normalizada por `lower()` + um `replace` dos acentos
+ * mais comuns do português.
+ */
+function normalizarBusca(texto: string): string {
+  return texto
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+/**
+ * Trocas de caracteres acentuados → ASCII, para a busca sem acento.
+ *
+ * O SQLite não tem `unaccent` e o `lower()` só trata ASCII, então removemos
+ * os diacríticos mais comuns do português com `replace` aninhado — nas duas
+ * caixas (o `lower()` deixa 'É' como 'É').
+ */
+const ACENTOS: ReadonlyArray<readonly [string, string]> = [
+  ['á', 'a'],
+  ['à', 'a'],
+  ['â', 'a'],
+  ['ã', 'a'],
+  ['ä', 'a'],
+  ['é', 'e'],
+  ['ê', 'e'],
+  ['è', 'e'],
+  ['í', 'i'],
+  ['ó', 'o'],
+  ['ô', 'o'],
+  ['õ', 'o'],
+  ['ú', 'u'],
+  ['ü', 'u'],
+  ['ç', 'c'],
+  ['Á', 'a'],
+  ['À', 'a'],
+  ['Â', 'a'],
+  ['Ã', 'a'],
+  ['É', 'e'],
+  ['Ê', 'e'],
+  ['Í', 'i'],
+  ['Ó', 'o'],
+  ['Ô', 'o'],
+  ['Õ', 'o'],
+  ['Ú', 'u'],
+  ['Ç', 'c'],
+];
+
+/** Coluna de busca sem acento, para o `LIKE` do SQLite. */
+const SQL_BUSCA_NORMALIZADA = `lower(${ACENTOS.reduce(
+  (sql, [de, para]) => `replace(${sql}, '${de}', '${para}')`,
+  'p.nome'
+)})`;
+
 export function listProducts(filter: ListProductsFilter = {}): Product[] {
   const db = getDb();
   let sql = `
@@ -90,8 +149,14 @@ export function listProducts(filter: ListProductsFilter = {}): Product[] {
     params.push(filter.categoriaId);
   }
   if (filter.busca) {
-    sql += ' AND (p.nome LIKE ? OR p.codigo_barras LIKE ?)';
-    params.push(`%${filter.busca}%`, `%${filter.busca}%`);
+    const termo = normalizarBusca(filter.busca);
+    if (termo) {
+      sql += ` AND (
+        ${SQL_BUSCA_NORMALIZADA} LIKE ?
+        OR lower(replace(p.codigo_barras, ' ', '')) LIKE ?
+      )`;
+      params.push(`%${termo}%`, `%${termo}%`);
+    }
   }
   if (filter.estoqueBaixo) {
     const padrao = getEstoqueBaixoPadrao();
@@ -111,6 +176,46 @@ export function listProducts(filter: ListProductsFilter = {}): Product[] {
 
   const rows = db.prepare(sql).all(params) as DbRow[];
   return rows.map(mapProduct);
+}
+
+/** Categorias ativas do catálogo (para o filtro da tela). */
+export function listCategorias(): Array<{ id: string; nome: string }> {
+  const db = getDb();
+  const rows = db
+    .prepare('SELECT id, nome FROM categories WHERE ativo = 1 ORDER BY nome')
+    .all() as DbRow[];
+  return rows.map((r) => ({ id: String(r.id), nome: String(r.nome) }));
+}
+
+/**
+ * Todos os lotes com o nome do produto (tela "Lotes & Validade").
+ *
+ * `vencendoDias` filtra os lotes que vencem dentro da janela (ou já
+ * venceram) — o mesmo filtro usado pelos alertas.
+ */
+export function listAllBatches(vencendoDias?: number): Array<
+  ProductBatch & { produtoNome: string }
+> {
+  const db = getDb();
+  let sql = `
+    SELECT b.*, p.nome AS produto_nome
+    FROM product_batches b
+    JOIN products p ON p.id = b.product_id
+    WHERE 1=1
+  `;
+  const params: unknown[] = [];
+
+  if (vencendoDias !== undefined) {
+    sql += ` AND b.validade IS NOT NULL
+              AND b.quantidade_atual > 0
+              AND b.validade <= date(?, '+' || ? || ' days')`;
+    params.push(hojeLocalISO(), vencendoDias);
+  }
+
+  sql += ` ORDER BY (b.validade IS NULL), b.validade ASC, b.recebido_em ASC`;
+
+  const rows = db.prepare(sql).all(params) as DbRow[];
+  return rows.map((row) => ({ ...mapBatch(row), produtoNome: String(row.produto_nome) }));
 }
 
 function getEstoqueBaixoPadrao(): number {
@@ -197,15 +302,29 @@ export function saveProduct(input: SaveProductInput, ator: string): Result<Produ
   if (input.estoqueAtual !== undefined && (!Number.isInteger(input.estoqueAtual) || input.estoqueAtual < 0)) {
     return fail('VALIDACAO', 'Estoque inicial deve ser um inteiro >= 0');
   }
+  if (!input.id && input.tipoVenda === 'G' && (input.estoqueAtual ?? 0) > 0) {
+    return fail(
+      'VALIDACAO',
+      'Produto vendido por peso deve receber estoque pela tela Entrada de estoque, com controle por lote.'
+    );
+  }
 
   try {
     return withTransaction(db, (d) => {
       const ts = now();
 
       if (input.id) {
-        const existing = d.prepare('SELECT id FROM products WHERE id = ?').get(input.id);
+        const existing = d
+          .prepare('SELECT id, tipo_venda, estoque_atual FROM products WHERE id = ?')
+          .get(input.id) as { id: string; tipo_venda: string; estoque_atual: number } | undefined;
         if (!existing) {
           return fail('NAO_ENCONTRADO', 'Produto não encontrado');
+        }
+        if (input.tipoVenda !== existing.tipo_venda && existing.estoque_atual > 0) {
+          return fail(
+            'VALIDACAO',
+            'Não é possível alterar o tipo de venda enquanto houver estoque. Zere o saldo antes de mudar entre unidade e peso.'
+          );
         }
 
         d.prepare(
@@ -465,15 +584,32 @@ export function entradaEstoque(input: EntradaEstoqueInput, ator: string): Result
         .prepare('SELECT COUNT(*) AS c FROM product_batches WHERE product_id = ?')
         .get(input.productId) as { c: number };
 
+      const exigeLote = Number(temLotes.c) > 0 || produto.tipo_venda === 'G';
+      if (exigeLote && !input.loteId && !input.codigoLote?.trim()) {
+        return fail(
+          'VALIDACAO',
+          'Este produto exige controle por lote. Informe um lote existente ou cadastre um novo.'
+        );
+      }
+
       let batchId: string | null = null;
 
-      if (Number(temLotes.c) > 0 || input.loteId || input.codigoLote) {
-        // Produto com lotes: a entrada precisa ser endereçada a um lote
+      if (exigeLote || input.loteId || input.codigoLote) {
+        // Produto com lotes e todo produto vendido por peso recebem mercadoria por lote.
         if (input.loteId) {
           const lote = d
-            .prepare('SELECT id FROM product_batches WHERE id = ? AND product_id = ?')
-            .get(input.loteId, input.productId) as { id: string } | undefined;
+            .prepare('SELECT id, codigo_lote, validade FROM product_batches WHERE id = ? AND product_id = ?')
+            .get(input.loteId, input.productId) as
+            | { id: string; codigo_lote: string; validade: string | null }
+            | undefined;
           if (!lote) return fail('NAO_ENCONTRADO', 'Lote não encontrado para este produto');
+          if (
+            produto.tipo_venda === 'G' &&
+            !lote.validade &&
+            lote.codigo_lote.trim().toUpperCase() !== 'SEM-VALIDADE'
+          ) {
+            return fail('VALIDACAO', 'Produto vendido por peso exige lote com validade ou código SEM-VALIDADE.');
+          }
           batchId = lote.id;
 
           d.prepare(
@@ -485,6 +621,13 @@ export function entradaEstoque(input: EntradaEstoqueInput, ator: string): Result
               'VALIDACAO',
               'Produto com lotes exige loteId ou codigoLote na entrada de estoque'
             );
+          }
+          if (
+            produto.tipo_venda === 'G' &&
+            !input.validade &&
+            input.codigoLote.trim().toUpperCase() !== 'SEM-VALIDADE'
+          ) {
+            return fail('VALIDACAO', 'Produto vendido por peso exige lote com validade ou código SEM-VALIDADE.');
           }
           const lote = inserirLote(
             d,

@@ -81,7 +81,7 @@ function criarProduto(
       tipoVenda: opts.tipo ?? 'UN',
       precoVendaCentavos: 1000,
       custoCentavos: 500,
-      estoqueAtual: opts.estoque ?? 10,
+      estoqueAtual: opts.tipo === 'G' ? 0 : opts.estoque ?? 10,
       estoqueMinimo: opts.minimo,
       alertaValidadeDias: opts.alertaDias,
       ativo: true,
@@ -89,7 +89,12 @@ function criarProduto(
     'teste'
   );
   expect(r.ok).toBe(true);
-  return (r as any).data.id;
+  const id = (r as any).data.id as string;
+  if (opts.tipo === 'G' && (opts.estoque ?? 10) > 0) {
+    const lote = createBatch({ productId: id, codigoLote: 'SEM-VALIDADE', quantidade: opts.estoque ?? 10 }, 'teste');
+    expect(lote.ok).toBe(true);
+  }
+  return id;
 }
 
 function criarLote(
@@ -403,6 +408,26 @@ describe('Spec 04 — resolução de alertas', () => {
     });
     expect(r.ok).toBe(true);
     expect(getProductById(produto)!.estoqueAtual).toBe(600);
+  });
+
+  it('ajuste de alerta cria lote SEM-VALIDADE quando produto G ainda não tem lote', () => {
+    const produto = criarProduto('Granel sem lote', { tipo: 'G', estoque: 0, minimo: 200 });
+    gerarAlertas();
+    const alerta = listarAlertas().find((a) => a.produtoId === produto)!;
+
+    const r = resolverAlerta({
+      dedupeKey: alerta.dedupeKey,
+      ato: 'AJUSTAR_ESTOQUE',
+      quantidade: 500,
+      ator: 'dono',
+    });
+
+    expect(r.ok).toBe(true);
+    expect(getProductById(produto)!.estoqueAtual).toBe(500);
+    const lote = getDb()
+      .prepare('SELECT codigo_lote, quantidade_atual FROM product_batches WHERE product_id = ?')
+      .get(produto) as { codigo_lote: string; quantidade_atual: number };
+    expect(lote).toEqual({ codigo_lote: 'SEM-VALIDADE', quantidade_atual: 500 });
   });
 
   it('rejeita chave inválida e ajuste sem quantidade', () => {

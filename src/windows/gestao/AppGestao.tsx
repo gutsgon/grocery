@@ -21,22 +21,33 @@ import {
 } from 'lucide-react';
 import type {
   AlertaListado,
+  GestaoCategoria,
+  GestaoLoteListado,
   GestaoWhatsappStatus,
+  RelatorioVendas,
   ResumoFinanceiro,
   StatusOutbox,
 } from '../../ipc-contract';
-import type { Expense, ShopSettings, WhatsAppOutboxItem } from '../../types';
+import type { Expense, Product, ShopSettings, WhatsAppOutboxItem } from '../../types';
 import { ipcGestao, ouvirDataChanged, ouvirNavegar } from '../../lib/ipc-client';
 import { ipcFinanceiro } from '../../lib/ipc-financeiro';
+import { ipcCatalogo } from '../../lib/ipc-catalogo';
 import { mensagemErro } from '../../lib/erros';
+import { ToastArea, type ToastItem } from '../../components/ui/Toast';
 import { TelaAlertas } from './components/TelaAlertas';
 import { TelaOutbox } from './components/TelaOutbox';
 import { TelaConfiguracoes } from './components/TelaConfiguracoes';
 import { TelaDashboard } from './components/TelaDashboard';
 import { TelaFinanceiro, type FiltroStatus } from './components/TelaFinanceiro';
+import { TelaCatalogo } from './components/TelaCatalogo';
+import { TelaLotes } from './components/TelaLotes';
+import { TelaEntradaEstoque } from './components/TelaEntradaEstoque';
+import { TelaRelatorios } from './components/TelaRelatorios';
 import { ModalNovaConta, type DadosNovaConta } from './components/ModalNovaConta';
 import { ModalQuitarConta, type FormaQuitacao } from './components/ModalQuitarConta';
 import { ModalCancelarConta } from './components/ModalCancelarConta';
+import { ModalProduto, type DadosProduto } from './components/ModalProduto';
+import { ModalDesativarProduto } from './components/ModalDesativarProduto';
 
 const NAV = [
   { id: 'dashboard', label: 'Dashboard', icon: Layout },
@@ -46,6 +57,7 @@ const NAV = [
   { id: 'alertas', label: 'Alertas', icon: ShieldAlert },
   { id: 'fila', label: 'Fila WhatsApp', icon: MessageCircle },
   { id: 'financeiro', label: 'Financeiro', icon: BarChart3 },
+  { id: 'relatorios', label: 'Relatórios', icon: BarChart3 },
   { id: 'config', label: 'Configurações', icon: Settings },
 ] as const;
 
@@ -56,15 +68,6 @@ const ROTAS_VALIDAS = new Set<string>(NAV.map((n) => n.id));
 function rotaDoHash(): Rota {
   const bruto = window.location.hash.replace(/^#\/?/, '').trim();
   return ROTAS_VALIDAS.has(bruto) ? (bruto as Rota) : 'dashboard';
-}
-
-function EmBreve({ titulo, descricao }: { titulo: string; descricao: string }) {
-  return (
-    <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-16 text-center">
-      <h1 className="text-[24px] font-bold text-slate-800">{titulo}</h1>
-      <p className="mx-auto mt-2 max-w-xl text-[17px] text-slate-500">{descricao}</p>
-    </div>
-  );
 }
 
 export const AppGestao: React.FC = () => {
@@ -78,6 +81,8 @@ export const AppGestao: React.FC = () => {
   const [erro, setErro] = React.useState('');
   const [aviso, setAviso] = React.useState('');
 
+  /* ── Catálogo, lotes, estoque e relatórios (Spec 05) ─────────── */
+
   /* ── Financeiro (Spec 05) ─────────────────────────────────────── */
 
   const [resumo, setResumo] = React.useState<ResumoFinanceiro | undefined>(undefined);
@@ -90,6 +95,103 @@ export const AppGestao: React.FC = () => {
   const [contaQuitar, setContaQuitar] = React.useState<Expense | undefined>(undefined);
   const [contaCancelar, setContaCancelar] = React.useState<Expense | undefined>(undefined);
   const [erroFinanceiro, setErroFinanceiro] = React.useState('');
+
+  /* ── Catálogo, lotes, estoque e relatórios (Spec 05) ─────────── */
+
+  const [produtos, setProdutos] = React.useState<Product[]>([]);
+  /** Lista SEM filtros — usada pela tela de entrada de estoque. */
+  const [todosProdutos, setTodosProdutos] = React.useState<Product[]>([]);
+  const [categorias, setCategorias] = React.useState<GestaoCategoria[]>([]);
+  const [busca, setBusca] = React.useState('');
+  const [filtroCategoria, setFiltroCategoria] = React.useState('');
+  const [filtroAtivo, setFiltroAtivo] = React.useState<'' | 'true' | 'false'>('');
+  const [filtroEstoqueBaixo, setFiltroEstoqueBaixo] = React.useState(false);
+  const [modalProduto, setModalProduto] = React.useState(false);
+  const [produtoEmEdicao, setProdutoEmEdicao] = React.useState<Product | undefined>(undefined);
+  const [produtoParaDesativar, setProdutoParaDesativar] = React.useState<Product | undefined>(
+    undefined
+  );
+  const [erroCatalogo, setErroCatalogo] = React.useState('');
+
+  const [lotes, setLotes] = React.useState<GestaoLoteListado[]>([]);
+  /** Lista completa de lotes — usada para escolher o lote na entrada. */
+  const [todosLotes, setTodosLotes] = React.useState<GestaoLoteListado[]>([]);
+  const [lotesVencendoDias, setLotesVencendoDias] = React.useState<number | undefined>(undefined);
+
+  const [relatorio, setRelatorio] = React.useState<RelatorioVendas | undefined>(undefined);
+  const [relatorioDias, setRelatorioDias] = React.useState(7);
+
+  const [toasts, setToasts] = React.useState<ToastItem[]>([]);
+
+  /** Mostra um aviso temporário na região `aria-live` da Gestão. */
+  const mostrarToast = React.useCallback((texto: string) => {
+    const id = Date.now() + Math.floor(Math.random() * 1000);
+    setToasts((atuais) => [...atuais, { id, texto, tipo: 'sucesso' }]);
+    window.setTimeout(() => {
+      setToasts((atuais) => atuais.filter((t) => t.id !== id));
+    }, 6000);
+  }, []);
+
+  /** Carrega o catálogo com os filtros da tela. */
+  const carregarCatalogo = React.useCallback(async () => {
+    const [resultadoProdutos, resultadoCategorias] = await Promise.all([
+      ipcCatalogo.buscar({
+        busca: busca.trim() || undefined,
+        categoriaId: filtroCategoria || undefined,
+        ativo: filtroAtivo === '' ? undefined : filtroAtivo === 'true',
+        estoqueBaixo: filtroEstoqueBaixo || undefined,
+      }),
+      ipcCatalogo.categorias(),
+    ]);
+    if (resultadoProdutos.ok) setProdutos(resultadoProdutos.data);
+    else setErroCatalogo(mensagemErro(resultadoProdutos.error));
+    if (resultadoCategorias.ok) setCategorias(resultadoCategorias.data);
+    else setErroCatalogo(mensagemErro(resultadoCategorias.error));
+  }, [busca, filtroCategoria, filtroAtivo, filtroEstoqueBaixo]);
+
+  /** Carrega a lista completa de produtos (sem os filtros da tela). */
+  const carregarTodosProdutos = React.useCallback(async () => {
+    const resultado = await ipcCatalogo.listar();
+    if (resultado.ok) setTodosProdutos(resultado.data);
+    else setErroCatalogo(mensagemErro(resultado.error));
+  }, []);
+
+  /** Carrega os lotes (com o filtro de vencimento). */
+  const carregarLotes = React.useCallback(async () => {
+    const [resultado, resultadoTodos] = await Promise.all([
+      ipcCatalogo.lotes(
+        lotesVencendoDias === undefined ? undefined : { vencendoDias: lotesVencendoDias }
+      ),
+      ipcCatalogo.lotes(),
+    ]);
+    if (resultado.ok) setLotes(resultado.data);
+    else setErroCatalogo(mensagemErro(resultado.error));
+    if (resultadoTodos.ok) setTodosLotes(resultadoTodos.data);
+    else setErroCatalogo(mensagemErro(resultadoTodos.error));
+  }, [lotesVencendoDias]);
+
+  /** Carrega o relatório mínimo de vendas. */
+  const carregarRelatorio = React.useCallback(async () => {
+    const resultado = await ipcCatalogo.relatorioVendas({ dias: relatorioDias });
+    if (resultado.ok) setRelatorio(resultado.data);
+    else setErroCatalogo(mensagemErro(resultado.error));
+  }, [relatorioDias]);
+
+  React.useEffect(() => {
+    void carregarCatalogo();
+  }, [carregarCatalogo]);
+
+  React.useEffect(() => {
+    void carregarTodosProdutos();
+  }, [carregarTodosProdutos]);
+
+  React.useEffect(() => {
+    void carregarLotes();
+  }, [carregarLotes]);
+
+  React.useEffect(() => {
+    void carregarRelatorio();
+  }, [carregarRelatorio]);
 
   /* ── Navegação ───────────────────────────────────────────────── */
 
@@ -196,6 +298,101 @@ export const AppGestao: React.FC = () => {
   }, [carregarAlertas, carregarOutbox, carregarStatus, carregarFinanceiro]);
 
   /* ── Ações ───────────────────────────────────────────────────── */
+
+  /* Catálogo (Spec 05) */
+
+  async function salvarProduto(dados: DadosProduto) {
+    setOcupado(true);
+    setErroCatalogo('');
+    try {
+      const resultado = await ipcCatalogo.salvar({
+        ator: 'Dono',
+        product: {
+          id: dados.id,
+          nome: dados.nome,
+          codigoBarras: dados.codigoBarras,
+          categoriaId: dados.categoriaId,
+          tipoVenda: dados.tipoVenda,
+          precoVendaCentavos: dados.precoCentavos,
+          custoCentavos: dados.custoCentavos,
+          estoqueMinimo: dados.estoqueMinimo,
+          alertaValidadeDias: dados.alertaValidadeDias,
+          estoqueAtual: dados.estoqueInicial,
+          ativo: dados.ativo,
+        },
+      });
+      if (!resultado.ok) {
+        setErroCatalogo(mensagemErro(resultado.error));
+        return;
+      }
+      setModalProduto(false);
+      setProdutoEmEdicao(undefined);
+      mostrarToast(`Produto "${resultado.data.nome}" salvo.`);
+      await Promise.all([carregarCatalogo(), carregarTodosProdutos(), carregarLotes()]);
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  async function desativarProduto() {
+    if (!produtoParaDesativar) return;
+    setOcupado(true);
+    setErroCatalogo('');
+    try {
+      const resultado = await ipcCatalogo.desativar({
+        id: produtoParaDesativar.id,
+        ator: 'Dono',
+      });
+      if (!resultado.ok) {
+        setErroCatalogo(mensagemErro(resultado.error));
+        return;
+      }
+      mostrarToast(`Produto "${produtoParaDesativar.nome}" desativado.`);
+      setProdutoParaDesativar(undefined);
+      await carregarCatalogo();
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  async function registrarEntrada(dados: {
+    productId: string;
+    quantidade: number;
+    loteId?: string;
+    codigoLote: string;
+    validade: string;
+    custoCentavos: number;
+    idempotencyKey: string;
+  }): Promise<boolean> {
+    setOcupado(true);
+    setErroCatalogo('');
+    try {
+      const resultado = await ipcCatalogo.entradaEstoque({
+        productId: dados.productId,
+        quantidade: dados.quantidade,
+        loteId: dados.loteId,
+        codigoLote: dados.codigoLote || undefined,
+        validade: dados.validade || undefined,
+        custoCentavos: dados.custoCentavos,
+        idempotencyKey: dados.idempotencyKey,
+        ator: 'Dono',
+      });
+      if (!resultado.ok) {
+        setErroCatalogo(mensagemErro(resultado.error));
+        return false;
+      }
+      mostrarToast('Entrada de estoque registrada.');
+      await Promise.all([
+        carregarCatalogo(),
+        carregarTodosProdutos(),
+        carregarLotes(),
+        carregarAlertas(),
+      ]);
+      return true;
+    } finally {
+      setOcupado(false);
+    }
+  }
 
   /* Financeiro (Spec 05) */
 
@@ -446,7 +643,7 @@ export const AppGestao: React.FC = () => {
                 onClick={() => navegar(item.id)}
                 data-testid={`nav-${item.id}`}
                 aria-current={ativo ? 'page' : undefined}
-                className={`flex min-h-[44px] w-full items-center gap-3 rounded-xl px-4 py-3 text-[17px] font-medium transition focus:outline-none focus-visible:ring-4 focus-visible:ring-emerald-300 ${
+                className={`flex min-h-[44px] w-full items-center gap-3 rounded-xl px-4 py-3 text-[17px] font-medium focus:outline-none focus-visible:ring-4 focus-visible:ring-emerald-300 ${
                   ativo
                     ? 'bg-emerald-700 text-white shadow-sm'
                     : 'text-slate-700 hover:bg-slate-100'
@@ -539,21 +736,103 @@ export const AppGestao: React.FC = () => {
         )}
 
         {rota === 'produtos' && (
-          <EmBreve titulo="Catálogo" descricao="O catálogo completo chega na Spec 05." />
-        )}
-        {rota === 'lotes' && (
-          <EmBreve
-            titulo="Lotes & Validade"
-            descricao="A gestão de lotes por produto chega na Spec 05."
+          <TelaCatalogo
+            produtos={produtos}
+            categorias={categorias}
+            busca={busca}
+            categoriaId={filtroCategoria}
+            filtroAtivo={filtroAtivo}
+            filtroEstoqueBaixo={filtroEstoqueBaixo}
+            ocupado={ocupado}
+            erro={erroCatalogo || undefined}
+            aoMudarBusca={(valor) => setBusca(valor)}
+            aoMudarCategoria={(valor) => setFiltroCategoria(valor)}
+            aoMudarAtivo={(valor) => setFiltroAtivo(valor)}
+            aoMudarEstoqueBaixo={(valor) => setFiltroEstoqueBaixo(valor)}
+            aoLimparFiltros={() => {
+              setBusca('');
+              setFiltroCategoria('');
+              setFiltroAtivo('');
+              setFiltroEstoqueBaixo(false);
+            }}
+            aoNovoProduto={() => {
+              setErroCatalogo('');
+              setProdutoEmEdicao(undefined);
+              setModalProduto(true);
+            }}
+            aoEditarProduto={(produto) => {
+              setErroCatalogo('');
+              setProdutoEmEdicao(produto);
+              setModalProduto(true);
+            }}
+            aoDesativarProduto={(produto) => {
+              setErroCatalogo('');
+              setProdutoParaDesativar(produto);
+            }}
           />
         )}
+
+        {rota === 'lotes' && (
+          <TelaLotes
+            lotes={lotes}
+            vencendoDias={lotesVencendoDias}
+            ocupado={ocupado}
+            erro={erroCatalogo || undefined}
+            aoMudarVencimento={(dias) => setLotesVencendoDias(dias)}
+          />
+        )}
+
         {rota === 'estoque' && (
-          <EmBreve
-            titulo="Entrada de Estoque"
-            descricao="A entrada de estoque por lote chega na Spec 05."
+          <TelaEntradaEstoque
+            produtos={todosProdutos}
+            lotes={todosLotes}
+            ocupado={ocupado}
+            erro={erroCatalogo || undefined}
+            aoRegistrar={(dados) => registrarEntrada(dados)}
+          />
+        )}
+
+        {rota === 'relatorios' && (
+          <TelaRelatorios
+            relatorio={relatorio}
+            dias={relatorioDias}
+            ocupado={ocupado}
+            erro={erroCatalogo || undefined}
+            aoMudarDias={(dias) => setRelatorioDias(dias)}
           />
         )}
       </main>
+
+      <ToastArea
+        toasts={toasts}
+        onFechar={(id) => setToasts((atuais) => atuais.filter((t) => t.id !== id))}
+      />
+
+      <ModalProduto
+        aberto={modalProduto}
+        produto={produtoEmEdicao}
+        categorias={categorias}
+        ocupado={ocupado}
+        erroServidor={erroCatalogo || undefined}
+        aoFechar={() => {
+          setModalProduto(false);
+          setProdutoEmEdicao(undefined);
+          setErroCatalogo('');
+        }}
+        aoSalvar={(dados) => void salvarProduto(dados)}
+      />
+
+      <ModalDesativarProduto
+        aberto={Boolean(produtoParaDesativar)}
+        produto={produtoParaDesativar}
+        ocupado={ocupado}
+        erroServidor={erroCatalogo || undefined}
+        aoFechar={() => {
+          setProdutoParaDesativar(undefined);
+          setErroCatalogo('');
+        }}
+        aoConfirmar={() => void desativarProduto()}
+      />
 
       <ModalNovaConta
         aberto={modalNova}

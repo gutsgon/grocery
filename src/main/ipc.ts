@@ -24,6 +24,8 @@ import {
 } from './services/sales';
 import {
   listProducts,
+  listCategorias,
+  listAllBatches,
   getProductById,
   getProductByBarcode,
   saveProduct,
@@ -50,6 +52,7 @@ import {
   getResumoFinanceiro,
   listProximasMovimentacoes,
 } from './services/finance';
+import { listarRelatorioVendas } from './services/relatorios';
 import {
   getConfig,
   saveConfig,
@@ -378,6 +381,26 @@ export function registerIpcHandlers(): void {
     // ── Gestão ──
     'gestao:produtos:listar': () => ok(listProducts()),
 
+    'gestao:produtos:buscar': (payload: unknown) => {
+      const obj = exigirObjeto(payload ?? {}, 'produtos:buscar');
+      return ok(
+        listProducts({
+          busca: textoOpcional(obj, 'busca', { max: 200 }),
+          categoriaId: textoOpcional(obj, 'categoriaId', { max: 100 }),
+          ativo: booleanoOpcional(obj, 'ativo'),
+          estoqueBaixo: booleanoOpcional(obj, 'estoqueBaixo'),
+        })
+      );
+    },
+
+    'gestao:categorias:listar': () => ok(listCategorias()),
+
+    'gestao:relatorios:vendas': (payload: unknown) => {
+      const obj = exigirObjeto(payload ?? {}, 'relatorios:vendas');
+      const dias = inteiroOpcional(obj, 'dias', { min: 1, max: 365 }) ?? 7;
+      return ok(listarRelatorioVendas(dias));
+    },
+
     'gestao:produtos:salvar': (payload: unknown) => {
       const obj = exigirObjeto(payload, 'produtos:salvar');
       const produto = exigirObjeto(obj.product ?? {}, 'produto');
@@ -407,6 +430,11 @@ export function registerIpcHandlers(): void {
     'gestao:lotes:listar': (payload: unknown) => {
       const obj = exigirObjeto(payload, 'lotes:listar');
       return ok(listBatchesForProduct(textoObrigatorio(obj, 'productId', { max: 100 })));
+    },
+
+    'gestao:lotes:listarTodos': (payload: unknown) => {
+      const obj = exigirObjeto(payload ?? {}, 'lotes:listarTodos');
+      return ok(listAllBatches(inteiroOpcional(obj, 'vencendoDias', { min: 0, max: 365 })));
     },
 
     'gestao:lotes:criar': (payload: unknown) => {
@@ -717,9 +745,13 @@ export const IPC_CHANNELS: readonly string[] = [
   'pdv:movimentoCaixa',
   'pdv:lotes:produto',
   'gestao:produtos:listar',
+  'gestao:produtos:buscar',
+  'gestao:categorias:listar',
+  'gestao:relatorios:vendas',
   'gestao:produtos:salvar',
   'gestao:produtos:desativar',
   'gestao:lotes:listar',
+  'gestao:lotes:listarTodos',
   'gestao:lotes:criar',
   'gestao:estoque:entrada',
   'gestao:estoque:movimentos',

@@ -31,7 +31,7 @@ vi.mock('electron', () => {
 
 import { openDb, closeDb } from '../../db/db';
 import { initDb } from '../../db/init';
-import { saveProduct } from '../products';
+import { saveProduct, createBatch } from '../products';
 import { confirmarVenda, alterarVenda, listSales } from '../sales';
 
 let dbPath: string;
@@ -119,12 +119,14 @@ describe('Regras de venda do PDV (Spec 03 §3)', () => {
         tipoVenda: 'G',
         precoVendaCentavos: 4500,
         custoCentavos: 2000,
-        estoqueAtual: 1000,
+        estoqueAtual: 0,
         ativo: true,
       },
       'op'
     );
     const produtoId = (r as any).data.id;
+    const lote = createBatch({ productId: produtoId, codigoLote: 'SEM-VALIDADE', quantidade: 1000 }, 'op');
+    expect(lote.ok).toBe(true);
     const venda = confirmarVenda({
       idempotencyKey: 'k-3',
       itens: [
