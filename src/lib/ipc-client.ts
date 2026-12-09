@@ -45,7 +45,7 @@ type Res<C extends IPCChannel> = Awaited<ReturnType<IPCHandlers[C]>>;
  * Chamada genérica. O único `as` fica aqui, na fronteira: o main garante
  * `Result<T>` para todo canal registrado.
  */
-async function call<C extends IPCChannel>(
+export async function call<C extends IPCChannel>(
   channel: C,
   payload?: Req<C>
 ): Promise<Res<C>> {
