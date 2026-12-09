@@ -373,7 +373,7 @@ function parseDedupeKey(dedupeKey: string): DedupeParseada | null {
   const estoque = dedupeKey.match(/^ESTOQUE:([^:]+):(\d{4}-\d{2}-\d{2})$/);
   if (estoque) return { produtoId: estoque[1] };
 
-  const validade = dedupeKey.match(/^VALIDIDADE:([^:]+):([^:]+):(\d{4}-\d{2}-\d{2})$/);
+  const validade = dedupeKey.match(/^VALIDADE:([^:]+):([^:]+):(\d{4}-\d{2}-\d{2})$/);
   if (validade) return { produtoId: validade[1], loteId: validade[2] };
 
   return null;

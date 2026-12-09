@@ -337,6 +337,26 @@ describe('Spec 04 — resolução de alertas', () => {
     expect(resolucoes.c).toBe(1);
   });
 
+  it('resolve alerta de VALIDADE (chave com lote) — regressão', () => {
+    const produto = criarProduto('Validade');
+    const loteId = criarLote(produto, 'LT-RESOLVE', 100, dia(3));
+    gerarAlertas();
+
+    const alerta = listarAlertas().find(
+      (a) => a.tipo === 'VALIDADE_PROXIMA' && a.produtoId === produto
+    );
+    expect(alerta).toBeDefined();
+    expect(alerta!.dedupeKey).toBe(`VALIDADE:${produto}:${loteId}:${estado.hoje}`);
+
+    const r = resolverAlerta({ dedupeKey: alerta!.dedupeKey, ato: 'DISPENSAR', ator: 'dono' });
+    expect(r.ok).toBe(true);
+
+    const depois = listarAlertas().find(
+      (a) => a.tipo === 'VALIDADE_PROXIMA' && a.produtoId === produto
+    );
+    expect(depois?.resolvido).toBe(true);
+  });
+
   it('AJUSTAR_ESTOQUE registra a resolução e dá entrada de estoque', () => {
     const produto = criarProduto('Ajustar', { estoque: 1, minimo: 5 });
     gerarAlertas();
