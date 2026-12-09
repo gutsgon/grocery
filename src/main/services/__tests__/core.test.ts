@@ -147,6 +147,13 @@ describe('Migração do banco', () => {
       expect((db.prepare('SELECT COUNT(*) AS c FROM products').get() as { c: number }).c).toBe(0);
       expect((db.prepare('SELECT COUNT(*) AS c FROM categories').get() as { c: number }).c).toBeGreaterThan(0);
       expect((db.prepare('SELECT COUNT(*) AS c FROM settings').get() as { c: number }).c).toBe(1);
+
+      // O catálogo vazio em produção é intencional; o próximo boot não pode
+      // repetir o seed nem falhar pela chave primária de settings.
+      expect(() => initDb()).not.toThrow();
+      expect((db.prepare('SELECT COUNT(*) AS c FROM products').get() as { c: number }).c).toBe(0);
+      expect((db.prepare('SELECT COUNT(*) AS c FROM settings').get() as { c: number }).c).toBe(1);
+      expect((db.prepare('SELECT COUNT(*) AS c FROM counters').get() as { c: number }).c).toBe(1);
     } finally {
       electronAppState.isPackaged = false;
       if (envDemoAnterior === undefined) delete process.env.EMPORIO_SEED_DEMO;

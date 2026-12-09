@@ -31,10 +31,11 @@ function applyMigrations(db: Database.Database): void {
 }
 
 function seedIfEmpty(db: Database.Database): void {
-  const count = db
-    .prepare('SELECT COUNT(*) AS c FROM products')
-    .get() as { c: number };
-  if (count.c > 0) return;
+  // Em produção, o catálogo começa vazio por regra. Portanto, products não pode
+  // ser usado como indicador de que o seed já foi executado: isso repetiria o
+  // INSERT de settings em todo boot e quebraria pela chave primária id = 1.
+  const settings = db.prepare('SELECT 1 FROM settings WHERE id = 1').get();
+  if (settings) return;
 
   withTransaction(db, (d) => {
     const now = NOW();
