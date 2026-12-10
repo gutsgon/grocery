@@ -301,6 +301,17 @@ export const AppGestao: React.FC = () => {
 
   /* Catálogo (Spec 05) */
 
+  async function criarCategoria(nome: string): Promise<GestaoCategoria> {
+    const resultado = await ipcCatalogo.criarCategoria(nome);
+    if (!resultado.ok) {
+      const mensagem = mensagemErro(resultado.error);
+      setErroCatalogo(mensagem);
+      throw new Error(mensagem);
+    }
+    await carregarCatalogo();
+    return resultado.data;
+  }
+
   async function salvarProduto(dados: DadosProduto) {
     setOcupado(true);
     setErroCatalogo('');
@@ -620,8 +631,6 @@ export const AppGestao: React.FC = () => {
 
   const aPagar = contas.filter((c) => c.tipo === 'PAGAR');
   const aReceber = contas.filter((c) => c.tipo === 'RECEBER');
-  const aPagarAbertas = contasAbertas.filter((c) => c.tipo === 'PAGAR');
-  const aReceberAbertas = contasAbertas.filter((c) => c.tipo === 'RECEBER');
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-slate-50 font-sans text-slate-900 antialiased">
@@ -714,11 +723,7 @@ export const AppGestao: React.FC = () => {
           <TelaDashboard
             resumo={resumo}
             proximas={proximas}
-            aPagar={aPagarAbertas}
-            aReceber={aReceberAbertas}
             aoNovaConta={() => setModalNova(true)}
-            aoQuitar={(conta) => setContaQuitar(conta)}
-            aoCancelar={(conta) => setContaCancelar(conta)}
             aoVerFinanceiro={() => navegar('financeiro')}
           />
         )}
@@ -812,6 +817,7 @@ export const AppGestao: React.FC = () => {
         aberto={modalProduto}
         produto={produtoEmEdicao}
         categorias={categorias}
+        aoCriarCategoria={criarCategoria}
         ocupado={ocupado}
         erroServidor={erroCatalogo || undefined}
         aoFechar={() => {

@@ -36,7 +36,7 @@ vi.mock('electron', () => {
 
 import { openDb, closeDb, getDb } from '../../db/db';
 import { initDb } from '../../db/init';
-import { saveProduct } from '../products';
+import { saveProduct as saveProductReal } from '../products';
 import { confirmarVenda, cancelarVenda, listSales } from '../sales';
 import { abrirCaixa } from '../cash';
 import {
@@ -49,6 +49,16 @@ import {
 } from '../finance';
 
 const testTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'emporio-fin-'));
+
+
+// Fixtures mant?m os campos obrigat?rios do cadastro sem repetir valores em cada cen?rio.
+let sequenciaCodigoBarrasTeste = 0;
+function saveProduct(input: Parameters<typeof saveProductReal>[0], ator: string) {
+  return saveProductReal({
+    ...input,
+    codigoBarras: input.codigoBarras ?? `TEST-${++sequenciaCodigoBarrasTeste}`,
+  }, ator);
+}
 
 beforeEach(() => {
   closeDb();

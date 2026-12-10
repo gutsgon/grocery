@@ -21,16 +21,12 @@ import type { Expense } from '../../../types';
 import type { ResumoFinanceiro } from '../../../ipc-contract';
 import { formatBRL } from '../../../lib/format';
 import { Botao } from '../../../components/ui/Botao';
-import { TabelaContas, rotuloVencimento, dataBR } from './TabelaContas';
+import { rotuloVencimento, dataBR } from './TabelaContas';
 
 export interface TelaDashboardProps {
   resumo?: ResumoFinanceiro;
   proximas: Expense[];
-  aPagar: Expense[];
-  aReceber: Expense[];
   aoNovaConta: () => void;
-  aoQuitar: (conta: Expense) => void;
-  aoCancelar: (conta: Expense) => void;
   aoVerFinanceiro: () => void;
 }
 
@@ -69,11 +65,7 @@ function Card({
 export const TelaDashboard: React.FC<TelaDashboardProps> = ({
   resumo,
   proximas,
-  aPagar,
-  aReceber,
   aoNovaConta,
-  aoQuitar,
-  aoCancelar,
   aoVerFinanceiro,
 }) => {
   const vendas = resumo?.vendasHojeCentavos ?? 0;
@@ -186,23 +178,6 @@ export const TelaDashboard: React.FC<TelaDashboardProps> = ({
         )}
       </section>
 
-      <TabelaContas
-        titulo="Contas a pagar"
-        descricao="O que ainda precisa sair do caixa."
-        contas={aPagar}
-        vazio="Nenhuma conta a pagar — lance em “Nova conta”."
-        aoQuitar={aoQuitar}
-        aoCancelar={aoCancelar}
-      />
-
-      <TabelaContas
-        titulo="Contas a receber"
-        descricao="O que ainda precisa entrar no caixa."
-        contas={aReceber}
-        vazio="Nenhuma conta a receber — lance em “Nova conta”."
-        aoQuitar={aoQuitar}
-        aoCancelar={aoCancelar}
-      />
     </div>
   );
 };

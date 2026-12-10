@@ -24,6 +24,8 @@ export const ipcCatalogo = {
   buscar: (filtro?: GestaoProdutosFiltro) => call(IPC_GESTAO.produtosBuscar, filtro),
   /** Categorias ativas (para o filtro do catálogo). */
   categorias: () => call(IPC_GESTAO.categoriasListar),
+  /** Cria uma categoria personalizada. */
+  criarCategoria: (nome: string) => call(IPC_GESTAO.categoriasCriar, { nome }),
   /** Cria ou atualiza um produto. */
   salvar: (req: { product: SalvarProdutoReq; ator: string }) =>
     call(IPC_GESTAO.produtosSalvar, req),

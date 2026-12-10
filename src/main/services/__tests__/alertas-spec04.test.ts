@@ -41,7 +41,7 @@ vi.mock('../../../lib/data-local', async (importOriginal) => {
 
 import { openDb, closeDb, getDb } from '../../db/db';
 import { initDb } from '../../db/init';
-import { saveProduct, createBatch, getProductById } from '../products';
+import { saveProduct as saveProductReal, createBatch, getProductById } from '../products';
 import { confirmarVenda } from '../sales';
 import { saveConfigWhatsApp } from '../config';
 import {
@@ -55,6 +55,16 @@ import {
 import { processarOutboxAgora, limparCacheOnline } from '../../workers/outbox-worker';
 
 let contadorDb = 0;
+
+
+// Fixtures mant?m os campos obrigat?rios do cadastro sem repetir valores em cada cen?rio.
+let sequenciaCodigoBarrasTeste = 0;
+function saveProduct(input: Parameters<typeof saveProductReal>[0], ator: string) {
+  return saveProductReal({
+    ...input,
+    codigoBarras: input.codigoBarras ?? `TEST-${++sequenciaCodigoBarrasTeste}`,
+  }, ator);
+}
 
 beforeEach(() => {
   closeDb();

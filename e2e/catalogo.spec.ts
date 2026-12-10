@@ -141,7 +141,15 @@ test.describe('Spec 05 — Catálogo, lotes e relatórios', () => {
     await expect(gestao.getByTestId('produto-nome')).toBeFocused();
 
     await gestao.fill('[data-testid="produto-nome"]', 'Mel Silvestre 20g');
+    await gestao.click('[data-testid="salvar-produto"]');
+    await expect(gestao.getByTestId('produto-codigo-barras')).toHaveAttribute('aria-invalid', 'true');
     await gestao.fill('[data-testid="produto-codigo-barras"]', '7891000000099');
+    await gestao.fill('[data-testid="produto-estoque-minimo"]', '0');
+    await gestao.click('[data-testid="salvar-produto"]');
+    await expect(gestao.getByTestId('produto-estoque-minimo')).toHaveAttribute('aria-invalid', 'true');
+    await gestao.fill('[data-testid="nova-categoria-nome"]', 'Produtos artesanais');
+    await gestao.click('[data-testid="criar-categoria"]');
+    await expect(gestao.getByTestId('produto-categoria')).toHaveValue(/.+/);
     await gestao.fill('[data-testid="produto-preco"]', '7,50');
     await gestao.fill('[data-testid="produto-custo"]', '4,00');
     await gestao.fill('[data-testid="produto-estoque-minimo"]', '3');
@@ -180,6 +188,8 @@ test.describe('Spec 05 — Catálogo, lotes e relatórios', () => {
     await expect(gestao.getByTestId('produto-nome')).toHaveValue(CHA);
     await expect(gestao.getByTestId('produto-preco')).toHaveValue('12,00');
 
+    // O produto de seed n?o possui c?digo de barras; o novo cadastro exige preencher.
+    await gestao.fill('[data-testid="produto-codigo-barras"]', '7891000000103');
     await gestao.fill('[data-testid="produto-preco"]', '13,25');
     await gestao.click('[data-testid="salvar-produto"]');
 
@@ -282,6 +292,7 @@ test.describe('Spec 05 — Catálogo, lotes e relatórios', () => {
 
     await gestao.click('[data-testid="catalogo-novo-produto"]');
     await gestao.fill('[data-testid="produto-nome"]', 'Produto Inicial Zero E2E');
+    await gestao.fill('[data-testid="produto-codigo-barras"]', '7891000000100');
     await gestao.fill('[data-testid="produto-preco"]', '9,90');
     await gestao.click('[data-testid="salvar-produto"]');
 
@@ -320,6 +331,7 @@ test.describe('Spec 05 — Catálogo, lotes e relatórios', () => {
 
     await gestao.click('[data-testid="catalogo-novo-produto"]');
     await gestao.fill('[data-testid="produto-nome"]', 'Castanha Granel E2E');
+    await gestao.fill('[data-testid="produto-codigo-barras"]', '7891000000101');
     await gestao.check('[data-testid="produto-tipo-G"]');
     await gestao.fill('[data-testid="produto-preco"]', '45,00');
     await gestao.click('[data-testid="salvar-produto"]');
@@ -486,6 +498,7 @@ test('17. Gestão continua navegável após cadastrar e editar produto', async (
 
   await gestao.click('[data-testid="catalogo-novo-produto"]');
   await gestao.fill('[data-testid="produto-nome"]', 'Produto Regressão Navegação');
+  await gestao.fill('[data-testid="produto-codigo-barras"]', '7891000000102');
   await gestao.fill('[data-testid="produto-preco"]', '9,90');
   await gestao.click('[data-testid="salvar-produto"]');
   await expect(gestao.getByTestId('produto-nome')).toHaveCount(0);

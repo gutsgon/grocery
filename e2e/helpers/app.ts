@@ -83,7 +83,21 @@ export async function iniciarApp(): Promise<AppTeste> {
     listar,
     executar,
     fechar: async () => {
-      await app.close();
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          app.close(),
+          new Promise<void>((resolve) => {
+            timeout = setTimeout(() => {
+              // Fallback limitado ao processo Electron isolado do teste.
+              if (app.process().exitCode === null) app.process().kill();
+              resolve();
+            }, 5_000);
+          }),
+        ]);
+      } finally {
+        if (timeout) clearTimeout(timeout);
+      }
     },
   };
 }

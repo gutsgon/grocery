@@ -179,6 +179,29 @@ export function listProducts(filter: ListProductsFilter = {}): Product[] {
 }
 
 /** Categorias ativas do catálogo (para o filtro da tela). */
+export function createCategory(nome: string): Result<{ id: string; nome: string }> {
+  const normalizado = nome.trim().replace(/\s+/g, ' ');
+  if (!normalizado) return fail('VALIDACAO', 'Nome da categoria e obrigatorio');
+  if (normalizado.length > 100) return fail('VALIDACAO', 'Categoria deve ter ate 100 caracteres');
+
+  const db = getDb();
+  try {
+    return withTransaction(db, (d) => {
+      const existentes = d.prepare('SELECT nome FROM categories').all() as Array<{ nome: string }>;
+      if (existentes.some((categoria) => normalizarBusca(categoria.nome) === normalizarBusca(normalizado))) {
+        return fail('CONFLITO', 'Ja existe uma categoria com esse nome');
+      }
+
+      const id = crypto.randomUUID();
+      d.prepare('INSERT INTO categories (id, nome, ativo) VALUES (?, ?, 1)').run(id, normalizado);
+      return ok({ id, nome: normalizado });
+    });
+  } catch (error: unknown) {
+    return fail('DB', error instanceof Error ? error.message : 'Erro ao criar categoria');
+  }
+}
+
+/** Categorias ativas do cat?logo (para o filtro da tela). */
 export function listCategorias(): Array<{ id: string; nome: string }> {
   const db = getDb();
   const rows = db
@@ -281,6 +304,9 @@ export function saveProduct(input: SaveProductInput, ator: string): Result<Produ
   if (!input.nome.trim()) {
     return fail('VALIDACAO', 'Nome do produto é obrigatório');
   }
+  if (!input.codigoBarras?.trim()) {
+    return fail('VALIDACAO', 'Código de barras é obrigatório');
+  }
   if (!Number.isInteger(input.precoVendaCentavos) || input.precoVendaCentavos < 0) {
     return fail('VALIDACAO', 'Preço de venda deve ser um inteiro >= 0 (centavos)');
   }
@@ -288,8 +314,7 @@ export function saveProduct(input: SaveProductInput, ator: string): Result<Produ
     return fail('VALIDACAO', 'Custo deve ser um inteiro >= 0 (centavos)');
   }
   if (
-    input.estoqueMinimo !== undefined &&
-    (!Number.isInteger(input.estoqueMinimo) || input.estoqueMinimo < 0)
+    (input.estoqueMinimo !== undefined && (!Number.isInteger(input.estoqueMinimo) || input.estoqueMinimo < 1))
   ) {
     return fail('VALIDACAO', 'Estoque mínimo deve ser um inteiro >= 0');
   }

@@ -20,11 +20,12 @@ const electronAPI = {
 
   /** Escuta eventos main → renderer (ex: invalidação de cache). */
   on(channel, listener) {
-    const subscription = ipcRenderer.on(channel, (_event, payload) => {
+    const wrappedListener = (_event, payload) => {
       listener(_event, payload);
-    });
+    };
+    ipcRenderer.on(channel, wrappedListener);
     return () => {
-      ipcRenderer.removeListener(channel, subscription.listener);
+      ipcRenderer.removeListener(channel, wrappedListener);
     };
   },
 

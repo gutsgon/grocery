@@ -35,7 +35,7 @@ vi.mock('electron', () => {
 import { ipcMain } from 'electron';
 import { openDb, closeDb } from '../db/db';
 import { initDb } from '../db/init';
-import { saveProduct } from '../services/products';
+import { saveProduct as saveProductReal } from '../services/products';
 import { registerIpcHandlers, IPC_CHANNELS } from '../ipc';
 import { pararWorkerOutbox } from '../workers/outbox-worker';
 
@@ -44,6 +44,16 @@ type Handler = (event: unknown, payload: unknown) => Promise<unknown>;
 const handlers = new Map<string, Handler>();
 
 let contadorDb = 0;
+
+
+// Fixtures mant?m os campos obrigat?rios do cadastro sem repetir valores em cada cen?rio.
+let sequenciaCodigoBarrasTeste = 0;
+function saveProduct(input: Parameters<typeof saveProductReal>[0], ator: string) {
+  return saveProductReal({
+    ...input,
+    codigoBarras: input.codigoBarras ?? `TEST-${++sequenciaCodigoBarrasTeste}`,
+  }, ator);
+}
 
 beforeEach(() => {
   closeDb();

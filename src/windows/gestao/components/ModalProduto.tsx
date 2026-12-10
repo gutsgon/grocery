@@ -37,6 +37,7 @@ export interface ModalProdutoProps {
   /** Produto em edição (undefined = novo cadastro). */
   produto?: Product;
   categorias: GestaoCategoria[];
+  aoCriarCategoria: (nome: string) => Promise<GestaoCategoria>;
   ocupado: boolean;
   erroServidor?: string;
   aoFechar: () => void;
@@ -62,6 +63,7 @@ export const ModalProduto: React.FC<ModalProdutoProps> = ({
   aberto,
   produto,
   categorias,
+  aoCriarCategoria,
   ocupado,
   erroServidor,
   aoFechar,
@@ -70,10 +72,13 @@ export const ModalProduto: React.FC<ModalProdutoProps> = ({
   const [nome, setNome] = React.useState('');
   const [codigoBarras, setCodigoBarras] = React.useState('');
   const [categoriaId, setCategoriaId] = React.useState('');
+  const [novaCategoria, setNovaCategoria] = React.useState('');
+  const [erroCategoria, setErroCategoria] = React.useState('');
+  const [criandoCategoria, setCriandoCategoria] = React.useState(false);
   const [tipoVenda, setTipoVenda] = React.useState<'UN' | 'G'>('UN');
   const [preco, setPreco] = React.useState('');
   const [custo, setCusto] = React.useState('');
-  const [estoqueMinimo, setEstoqueMinimo] = React.useState('0');
+  const [estoqueMinimo, setEstoqueMinimo] = React.useState('1');
   const [alertaValidadeDias, setAlertaValidadeDias] = React.useState('0');
   const [estoqueInicial, setEstoqueInicial] = React.useState('0');
   const [ativo, setAtivo] = React.useState(true);
@@ -88,6 +93,20 @@ export const ModalProduto: React.FC<ModalProdutoProps> = ({
 
   const edicao = Boolean(produto);
 
+  async function adicionarCategoria() {
+    setErroCategoria('');
+    setCriandoCategoria(true);
+    try {
+      const categoria = await aoCriarCategoria(novaCategoria);
+      setCategoriaId(categoria.id);
+      setNovaCategoria('');
+    } catch (error) {
+      setErroCategoria(error instanceof Error ? error.message : 'Nao foi possivel criar a categoria.');
+    } finally {
+      setCriandoCategoria(false);
+    }
+  }
+
   // Reabre sempre com os dados do produto (ou vazio, para novo cadastro).
   React.useEffect(() => {
     if (!aberto) return;
@@ -97,7 +116,7 @@ export const ModalProduto: React.FC<ModalProdutoProps> = ({
     setTipoVenda(produto?.tipoVenda ?? 'UN');
     setPreco(centavosParaTexto(produto?.precoVendaCentavos));
     setCusto(centavosParaTexto(produto?.custoCentavos));
-    setEstoqueMinimo(String(produto?.estoqueMinimo ?? 0));
+    setEstoqueMinimo(String(produto?.estoqueMinimo ?? 1));
     setAlertaValidadeDias(String(produto?.alertaValidadeDias ?? 0));
     setEstoqueInicial('0');
     setAtivo(produto?.ativo ?? true);
@@ -109,6 +128,7 @@ export const ModalProduto: React.FC<ModalProdutoProps> = ({
   function validar(): Erros {
     const novos: Erros = {};
     if (!nome.trim()) novos.nome = 'Informe o nome do produto.';
+    if (!codigoBarras.trim()) novos.codigoBarras = 'Informe o c\u00f3digo de barras.';
 
     const centavos = parseBRL(preco);
     if (centavos === null || centavos < 0) {
@@ -116,7 +136,7 @@ export const ModalProduto: React.FC<ModalProdutoProps> = ({
     }
 
     const min = Number(estoqueMinimo);
-    if (!Number.isInteger(min) || min < 0) {
+    if (!Number.isInteger(min) || min < 1) {
       novos.estoqueMinimo = 'Estoque mínimo deve ser um número inteiro >= 0.';
     }
 
@@ -211,6 +231,7 @@ export const ModalProduto: React.FC<ModalProdutoProps> = ({
     >
       <form
         id="form-produto"
+        noValidate
         className="flex flex-col gap-4"
         onSubmit={(e) => {
           e.preventDefault();
@@ -228,10 +249,11 @@ export const ModalProduto: React.FC<ModalProdutoProps> = ({
         )}
 
         <label className="flex flex-col gap-1">
-          <span className="text-[17px] font-semibold text-slate-800">Nome do produto</span>
+          <span className="text-[17px] font-semibold text-slate-800">Nome do produto <span className="text-red-700" aria-hidden="true">*</span><span className="sr-only"> obrigat\u00f3rio</span></span>
           <input
             ref={refNome}
             type="text"
+            aria-required="true"
             value={nome}
             onChange={(e) => setNome(e.target.value)}
             placeholder="Ex.: Chá Verde 50g"
@@ -250,10 +272,11 @@ export const ModalProduto: React.FC<ModalProdutoProps> = ({
 
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="flex flex-col gap-1">
-            <span className="text-[17px] font-semibold text-slate-800">Código de barras</span>
+            <span className="text-[17px] font-semibold text-slate-800">Código de barras <span className="text-red-700" aria-hidden="true">*</span><span className="sr-only"> obrigatório</span></span>
             <input
               ref={refCodigoBarras}
               type="text"
+              aria-required="true"
               inputMode="numeric"
               value={codigoBarras}
               onChange={(e) => setCodigoBarras(e.target.value)}
@@ -288,6 +311,28 @@ export const ModalProduto: React.FC<ModalProdutoProps> = ({
                 </option>
               ))}
             </select>
+            <div className="mt-2 flex gap-2">
+              <input
+                type="text"
+                value={novaCategoria}
+                onChange={(e) => setNovaCategoria(e.target.value)}
+                maxLength={100}
+                placeholder="Nova categoria"
+                aria-label="Nome da nova categoria"
+                data-testid="nova-categoria-nome"
+                className="min-h-[44px] min-w-0 flex-1 rounded-xl border-2 border-slate-300 px-3 text-[16px] focus:border-emerald-600 focus:outline-none focus-visible:ring-4 focus-visible:ring-emerald-300"
+              />
+              <button
+                type="button"
+                onClick={() => void adicionarCategoria()}
+                disabled={criandoCategoria || !novaCategoria.trim()}
+                data-testid="criar-categoria"
+                className="min-h-[44px] rounded-xl border-2 border-emerald-700 px-3 text-[15px] font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50"
+              >
+                {criandoCategoria ? 'Salvando...' : 'Adicionar'}
+              </button>
+            </div>
+            {erroCategoria && <span role="alert" className="text-[15px] font-semibold text-red-700">{erroCategoria}</span>}
           </label>
         </div>
 
@@ -328,10 +373,11 @@ export const ModalProduto: React.FC<ModalProdutoProps> = ({
 
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="flex flex-col gap-1">
-            <span className="text-[17px] font-semibold text-slate-800">Preço de venda (R$)</span>
+            <span className="text-[17px] font-semibold text-slate-800">Preço de venda (R$) <span className="text-red-700" aria-hidden="true">*</span><span className="sr-only"> obrigatório</span></span>
             <input
               ref={refPreco}
               type="text"
+              aria-required="true"
               inputMode="decimal"
               value={preco}
               onChange={(e) => setPreco(e.target.value)}
@@ -365,11 +411,12 @@ export const ModalProduto: React.FC<ModalProdutoProps> = ({
 
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="flex flex-col gap-1">
-            <span className="text-[17px] font-semibold text-slate-800">Estoque mínimo ({tipoVenda === 'G' ? 'gramas' : 'unidades'})</span>
+            <span className="text-[17px] font-semibold text-slate-800">Estoque mínimo ({tipoVenda === 'G' ? 'gramas' : 'unidades'}) <span className="text-red-700" aria-hidden="true">*</span><span className="sr-only"> obrigatório</span></span>
             <input
               ref={refEstoqueMinimo}
               type="number"
-              min={0}
+              aria-required="true"
+              min={1}
               value={estoqueMinimo}
               onChange={(e) => setEstoqueMinimo(e.target.value)}
               data-testid="produto-estoque-minimo"

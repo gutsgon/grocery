@@ -30,7 +30,7 @@ vi.mock('electron', () => {
 import { openDb, closeDb, getDb } from '../../db/db';
 import { initDb, getNomeLojaPadrao } from '../../db/init';
 import {
-  listProducts, saveProduct, desativarProduct, getProductById,
+  listProducts, saveProduct as saveProductReal, createCategory, desativarProduct, getProductById,
   getProductByBarcode, listBatchesForProduct, createBatch,
   entradaEstoque, getStockMovements,
 } from '../products';
@@ -54,6 +54,16 @@ import {
 
 let dbPath: string;
 const testTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'emporio-test-'));
+
+
+// Fixtures mant?m os campos obrigat?rios do cadastro sem repetir valores em cada cen?rio.
+let sequenciaCodigoBarrasTeste = 0;
+function saveProduct(input: Parameters<typeof saveProductReal>[0], ator: string) {
+  return saveProductReal({
+    ...input,
+    codigoBarras: input.codigoBarras ?? `TEST-${++sequenciaCodigoBarrasTeste}`,
+  }, ator);
+}
 
 beforeEach(() => {
   closeDb();
@@ -244,6 +254,33 @@ describe('Produtos', () => {
     expect(p!.tipoVenda).toBe('UN');
     expect(p!.precoVendaCentavos).toBe(1200);
     expect(p!.estoqueAtual).toBe(0);
+  });
+
+  it('exige c?digo de barras e estoque m?nimo maior que zero', () => {
+    const semCodigo = saveProductReal(
+      { nome: 'Sem codigo', tipoVenda: 'UN', precoVendaCentavos: 1000, estoqueMinimo: 1 },
+      'op'
+    );
+    expect(semCodigo.ok).toBe(false);
+    expect((semCodigo as any).error.code).toBe('VALIDACAO');
+
+    const minimoZero = saveProductReal(
+      { nome: 'Minimo zero', codigoBarras: 'MINIMO-ZERO', tipoVenda: 'UN', precoVendaCentavos: 1000, estoqueMinimo: 0 },
+      'op'
+    );
+    expect(minimoZero.ok).toBe(false);
+    expect((minimoZero as any).error.code).toBe('VALIDACAO');
+  });
+
+  it('cria categoria personalizada e rejeita duplicata sem diferenciar maiusculas', () => {
+    const criada = createCategory('  Bebidas   quentes  ');
+    expect(criada.ok).toBe(true);
+    if (!criada.ok) return;
+    expect(criada.data.nome).toBe('Bebidas quentes');
+
+    const duplicada = createCategory('bebidas quentes');
+    expect(duplicada.ok).toBe(false);
+    expect((duplicada as any).error.code).toBe('CONFLITO');
   });
 
   it('busca por código de barras', () => {

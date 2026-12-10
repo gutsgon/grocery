@@ -25,6 +25,7 @@ import {
 import {
   listProducts,
   listCategorias,
+  createCategory,
   listAllBatches,
   getProductById,
   getProductByBarcode,
@@ -167,12 +168,12 @@ function parseProduto(obj: Objeto): SaveProductInput {
     id: textoOpcional(obj, 'id', { max: 100 }),
     nome: textoObrigatorio(obj, 'nome', { max: 200 }),
     categoriaId: textoOpcional(obj, 'categoriaId', { max: 100 }),
-    codigoBarras: textoOpcional(obj, 'codigoBarras', { max: 100 }),
+    codigoBarras: textoObrigatorio(obj, 'codigoBarras', { max: 100 }),
     tipoVenda,
     precoVendaCentavos: inteiroObrigatorio(obj, 'precoVendaCentavos', { min: 0 }),
     custoCentavos: inteiroOpcional(obj, 'custoCentavos', { min: 0 }),
     estoqueAtual: inteiroOpcional(obj, 'estoqueAtual', { min: 0 }),
-    estoqueMinimo: inteiroOpcional(obj, 'estoqueMinimo', { min: 0 }),
+    estoqueMinimo: inteiroObrigatorio(obj, 'estoqueMinimo', { min: 1 }),
     alertaValidadeDias: inteiroOpcional(obj, 'alertaValidadeDias', { min: 0 }),
     ativo: booleanoOpcional(obj, 'ativo'),
   };
@@ -396,6 +397,13 @@ export function registerIpcHandlers(): void {
     },
 
     'gestao:categorias:listar': () => ok(listCategorias()),
+
+    'gestao:categorias:criar': (payload: unknown) => {
+      const obj = exigirObjeto(payload, 'categorias:criar');
+      const resultado = createCategory(textoObrigatorio(obj, 'nome', { max: 100 }));
+      if (resultado.ok) notificarDataChanged(['produtos']);
+      return resultado;
+    },
 
     'gestao:relatorios:vendas': (payload: unknown) => {
       const obj = exigirObjeto(payload ?? {}, 'relatorios:vendas');
@@ -749,6 +757,7 @@ export const IPC_CHANNELS: readonly string[] = [
   'gestao:produtos:listar',
   'gestao:produtos:buscar',
   'gestao:categorias:listar',
+  'gestao:categorias:criar',
   'gestao:relatorios:vendas',
   'gestao:produtos:salvar',
   'gestao:produtos:desativar',

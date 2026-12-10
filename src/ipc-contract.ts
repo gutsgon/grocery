@@ -51,6 +51,7 @@ export const IPC_GESTAO = {
   produtosListar: 'gestao:produtos:listar',
   produtosBuscar: 'gestao:produtos:buscar',
   categoriasListar: 'gestao:categorias:listar',
+  categoriasCriar: 'gestao:categorias:criar',
   produtosSalvar: 'gestao:produtos:salvar',
   produtosDesativar: 'gestao:produtos:desativar',
   produtosDetalhe: 'gestao:produtos:detalhe',
@@ -443,6 +444,7 @@ export type IPCHandlers = {
   [IPC_GESTAO.produtosListar]: () => Promise<Result<Product[]>>;
   [IPC_GESTAO.produtosBuscar]: (req?: GestaoProdutosFiltro) => Promise<Result<Product[]>>;
   [IPC_GESTAO.categoriasListar]: () => Promise<Result<GestaoCategoria[]>>;
+  [IPC_GESTAO.categoriasCriar]: (req: { nome: string }) => Promise<Result<GestaoCategoria>>;
   [IPC_GESTAO.produtosSalvar]: (req: { product: SalvarProdutoReq; ator: string }) => Promise<
     Result<Product>
   >;

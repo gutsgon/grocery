@@ -81,7 +81,9 @@ test.describe('Spec 05 — Financeiro e UX da Gestão', () => {
     const aPagar = (await gestao.getByTestId('card-a-pagar').innerText()).replace(/\u00a0/g, ' ');
     expect(aPagar).toContain('R$ 150,00');
 
-    // A conta aparece na tabela
+    // O dashboard mant?m os indicadores; a gest?o detalhada fica em Financeiro.
+    await expect(gestao.getByTestId('bloco-contas')).toHaveCount(0);
+    await gestao.click('[data-testid="dashboard-ver-financeiro"]');
     await expect(gestao.getByTestId('linha-conta')).toHaveCount(1);
     await expect(gestao.getByTestId('linha-conta')).toContainText('Aluguel da loja');
 
@@ -92,6 +94,7 @@ test.describe('Spec 05 — Financeiro e UX da Gestão', () => {
 
     // Some do "A Pagar"
     await expect(gestao.getByTestId('linha-conta')).toHaveCount(0);
+    await gestao.click('[data-testid="nav-dashboard"]');
     const depois = (await gestao.getByTestId('card-a-pagar').innerText()).replace(/\u00a0/g, ' ');
     expect(depois).toContain('R$ 0,00');
 
@@ -209,4 +212,14 @@ test.describe('Spec 05 — Financeiro e UX da Gestão', () => {
       criticas.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`)
     ).toEqual([]);
   });
+
+  test('8. alternar filtros de contas nao deixa a tela em branco', async () => {
+    const gestao = await abrirJanelaGestao(app.app, app.page, 'financeiro');
+    for (const filtro of ['QUITADA', 'TODAS', 'ABERTA', 'TODAS', 'QUITADA', 'ABERTA']) {
+      await gestao.click(`[data-testid="filtro-${filtro}"]`);
+      await expect(gestao.getByRole('heading', { name: 'Financeiro' })).toBeVisible();
+      await expect(gestao.getByTestId('bloco-contas')).toHaveCount(2);
+    }
+  });
+
 });
