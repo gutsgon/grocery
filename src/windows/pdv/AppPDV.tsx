@@ -637,6 +637,8 @@ export const AppPDV: React.FC = () => {
         aoAbrirGestao={() => void abrirJanelaGestao()}
         aoAlternarCaixa={() => setModal('caixa')}
         aoVerAlertas={() => void abrirJanelaGestao('alertas')}
+        aoVerHistorico={() => void abrirModalAlterar()}
+        aoCancelarVenda={() => void abrirModalEstorno()}
       />
 
       {banner && (
@@ -790,10 +792,12 @@ export const AppPDV: React.FC = () => {
       <ModalEstorno
         aberto={modal === 'estorno'}
         venda={vendaEstorno ?? undefined}
+        vendasRecentes={vendasRecentes}
         itens={itensEstorno}
         carregando={carregando}
         onFechar={() => setModal('nenhum')}
         aoBuscarPorNumero={(numero) => void buscarVendaPorNumero(numero, 'estorno')}
+        aoSelecionarVenda={(venda) => void buscarVendaPorNumero(venda.numero, 'estorno')}
         aoCancelarVenda={(venda, motivo, devolverEstoque) => void cancelarVenda(venda, motivo, devolverEstoque)}
         aoEstornarItens={(venda, selecoes, motivo, devolverEstoque) =>
           void estornarItens(venda, selecoes, motivo, devolverEstoque)

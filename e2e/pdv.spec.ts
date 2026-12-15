@@ -37,6 +37,8 @@ test.afterEach(async () => {
 
 test('campo de peso limita a entrada a 10 caracteres', async () => {
   const { page } = app;
+  await expect(page.getByTestId('pdv-historico')).toBeVisible();
+  await expect(page.getByTestId('pdv-cancelar-venda')).toBeVisible();
   await page.locator('[data-testid="produto-card"][data-produto="Canela em Pó (granel)"]').click();
 
   const campo = page.locator('#pdv-gramas');
@@ -198,10 +200,10 @@ test('4. estorno parcial de 1 de 3 UN: status, valor devolvido e erro amigável'
   );
   expect(venda.status).toBe('CONFIRMADA');
 
-  // F9 → busca por número → estorna 1 unidade
-  await page.keyboard.press('F9');
-  await page.waitForSelector('#pdv-estorno-numero');
-  await buscarVendaParaEstorno(page, venda.numero);
+  // F9 → escolhe a venda recente pelo horário/código, sem digitar o número.
+  await page.getByTestId('pdv-cancelar-venda').click();
+  await page.waitForSelector('[data-testid="estorno-venda-recente"]');
+  await page.locator('[data-testid="estorno-venda-recente"]').filter({ hasText: venda.numero }).click();
 
   await page.getByTestId('estorno-quantidade').fill('1');
   await page.getByTestId('estornar-itens').click();
@@ -281,8 +283,8 @@ test('5. cancela venda em dinheiro: movimento de estorno no caixa', async () => 
 
   // F9 → cancelar a venda inteira
   await page.keyboard.press('F9');
-  await page.waitForSelector('#pdv-estorno-numero');
-  await buscarVendaParaEstorno(page, venda.numero);
+  await page.waitForSelector('[data-testid="estorno-venda-recente"]');
+  await page.locator('[data-testid="estorno-venda-recente"]').filter({ hasText: venda.numero }).click();
   await page.getByLabel('Não devolver ao estoque').check();
   await page.getByTestId('cancelar-venda').click();
   await page.waitForSelector('[data-testid="toast"]');
@@ -365,7 +367,7 @@ test('8. reimprime comprovante de uma venda recente em bobina 58 ou 80 mm', asyn
   await expect(page.getByTestId('cupom')).toBeVisible();
   await fecharCupom(page);
 
-  await page.keyboard.press('F4');
+  await page.getByTestId('pdv-historico').click();
   await expect(page.getByRole('heading', { name: 'Alterar venda' })).toBeVisible();
   await page.getByTestId('venda-recente-imprimir').first().click();
 

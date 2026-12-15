@@ -94,6 +94,12 @@ test.describe('Spec 04 — Alertas e fila do WhatsApp', () => {
   });
 
   test('4. janela padrão de validade é configurável e aplicada', async () => {
+    // O lote de pimenta tem override próprio; afaste-o para isolar o teste do padrão global.
+    app.executar(
+      "UPDATE product_batches SET validade = ? WHERE codigo_lote = 'LT-2026-002'",
+      hojeMais(30)
+    );
+
     // Lote do chá (sem override por produto) vence amanhã.
     app.executar(
       "UPDATE product_batches SET validade = ? WHERE codigo_lote = 'LT-2026-001'",

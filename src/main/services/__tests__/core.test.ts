@@ -32,7 +32,7 @@ import { initDb, getNomeLojaPadrao } from '../../db/init';
 import {
   listProducts, saveProduct as saveProductReal, createCategory, desativarProduct, getProductById,
   getProductByBarcode, listBatchesForProduct, createBatch,
-  entradaEstoque, getStockMovements,
+  entradaEstoque, entradaEstoqueMultipla, getStockMovements,
 } from '../products';
 import {
   confirmarVenda, alterarVenda, cancelarVenda, estornarItens,
@@ -390,6 +390,36 @@ describe('Produtos', () => {
     expect(p!.estoqueAtual).toBe(10);
   });
 
+  it('recebimento multi-produto gera código compartilhado, mantém saldo legado e é idempotente', () => {
+    const primeiro = criarProdutoUN('Recebimento A', 8);
+    const segundo = criarProdutoUN('Recebimento B', 0);
+    const payload = {
+      itens: [
+        { productId: primeiro, quantidade: 5 },
+        { productId: segundo, quantidade: 3 },
+      ],
+      idempotencyKey: 'recebimento-multi-1',
+    };
+    const resultado = entradaEstoqueMultipla(payload, 'op');
+    expect(resultado.ok).toBe(true);
+    if (!resultado.ok) return;
+    expect(resultado.data.codigoLote).toMatch(/^LT-\d{8}-\d{8}$/);
+    const agora = new Date();
+    const dataBR = `${String(agora.getDate()).padStart(2, '0')}${String(agora.getMonth() + 1).padStart(2, '0')}${agora.getFullYear()}`;
+    expect(resultado.data.codigoLote).toMatch(new RegExp(`^LT-${dataBR}-\\d{8}$`));
+    const lotesA = listBatchesForProduct(primeiro);
+    const lotesB = listBatchesForProduct(segundo);
+    expect(lotesA.map((l) => l.codigoLote)).toContain('SALDO-ANTERIOR');
+    expect(lotesA.find((l) => l.codigoLote === resultado.data.codigoLote)?.quantidadeAtual).toBe(5);
+    expect(lotesB[0].codigoLote).toBe(resultado.data.codigoLote);
+    expect(getProductById(primeiro)?.estoqueAtual).toBe(13);
+    expect(getProductById(segundo)?.estoqueAtual).toBe(3);
+    const repeticao = entradaEstoqueMultipla(payload, 'op');
+    expect(repeticao.ok).toBe(true);
+    expect(getProductById(primeiro)?.estoqueAtual).toBe(13);
+    expect(getProductById(segundo)?.estoqueAtual).toBe(3);
+  });
+
   it('lote duplicado é rejeitado e não altera estoque', () => {
     const prod = saveProduct(
       { nome: 'Rollback', tipoVenda: 'UN', precoVendaCentavos: 1000, ativo: true },
@@ -441,6 +471,9 @@ describe('Vendas', () => {
     if (!r.ok) return;
 
     expect((r as any).data.numero).toMatch(/^V-\d{8}-0001$/);
+    const agora = new Date();
+    const dataBR = `${String(agora.getDate()).padStart(2, '0')}${String(agora.getMonth() + 1).padStart(2, '0')}${agora.getFullYear()}`;
+    expect((r as any).data.numero).toBe(`V-${dataBR}-0001`);
     expect((r as any).data.totalCentavos).toBe(3000);
     expect((r as any).data.trocoCentavos).toBe(2000);
     expect((r as any).data.status).toBe('CONFIRMADA');
@@ -940,11 +973,15 @@ describe('Financeiro', () => {
 
 describe('Alertas e Outbox', () => {
   beforeEach(() => {
+    electronAppState.isPackaged = true;
     openTestDb();
     initDb();
   });
 
-  afterEach(() => closeDb());
+  afterEach(() => {
+    closeDb();
+    electronAppState.isPackaged = false;
+  });
 
   it('alerta de estoque baixo', () => {
     saveProduct(

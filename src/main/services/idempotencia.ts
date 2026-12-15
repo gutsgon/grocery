@@ -13,6 +13,7 @@
 import type Database from 'better-sqlite3';
 
 export const ESCOPO_ESTOQUE_ENTRADA = 'estoque:entrada';
+export const ESCOPO_ESTOQUE_SAIDA = 'estoque:saida';
 export const ESCOPO_VENDA_ALTERAR = 'venda:alterar';
 export const ESCOPO_VENDA_CANCELAR = 'venda:cancelar';
 export const ESCOPO_VENDA_ESTORNAR = 'venda:estornar';

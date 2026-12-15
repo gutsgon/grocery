@@ -9,6 +9,8 @@ import {
   IPC_GESTAO,
   type GestaoCategoria,
   type GestaoEntradaEstoqueReq,
+  type GestaoEntradaEstoqueMultiplaReq,
+  type GestaoSaidaEstoqueReq,
   type GestaoLoteListado,
   type GestaoLoteReq,
   type GestaoProdutosFiltro,
@@ -35,6 +37,9 @@ export const ipcCatalogo = {
   lotes: (req?: { vencendoDias?: number }) => call(IPC_GESTAO.lotesListarTodos, req),
   /** Entrada de estoque idempotente (cria/atualiza lote quando necessário). */
   entradaEstoque: (req: GestaoEntradaEstoqueReq) => call(IPC_GESTAO.estoqueEntrada, req),
+  entradaEstoqueMultipla: (req: GestaoEntradaEstoqueMultiplaReq) => call(IPC_GESTAO.estoqueEntradaMultipla, req),
+  saidaEstoque: (req: GestaoSaidaEstoqueReq) => call(IPC_GESTAO.estoqueSaida, req),
+  historicoEstoque: (req?: { productId?: string; tipo?: 'ENTRADA' | 'VENDA' | 'ESTORNO' | 'AJUSTE' | 'PERDA'; limite?: number }) => call(IPC_GESTAO.estoqueHistorico, req),
   /** Cria um lote novo (com entrada de estoque). */
   criarLote: (req: GestaoLoteReq) => call(IPC_GESTAO.lotesCriar, req),
   /** Relatório mínimo de vendas (7 ou 30 dias). */
@@ -42,4 +47,4 @@ export const ipcCatalogo = {
 };
 
 export type { GestaoCategoria, GestaoLoteListado, Product };
-export type { GestaoEntradaEstoqueReq, GestaoLoteReq };
+export type { GestaoEntradaEstoqueReq, GestaoEntradaEstoqueMultiplaReq, GestaoLoteReq };

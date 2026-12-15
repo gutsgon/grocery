@@ -8,7 +8,7 @@
 import React from 'react';
 import { ShieldAlert, CalendarClock, Package } from 'lucide-react';
 import type { GestaoLoteListado } from '../../../ipc-contract';
-import { formatGramas, formatDateBR } from '../../../lib/format';
+import { formatGramas, formatDateBR, formatDateTimeBR } from '../../../lib/format';
 import { Botao } from '../../../components/ui/Botao';
 import { Banner } from '../../../components/ui/Banner';
 
@@ -122,6 +122,7 @@ export const TelaLotes: React.FC<TelaLotesProps> = ({
                 <tr className="text-[15px] uppercase tracking-wide text-slate-600">
                   <th scope="col" className="px-5 py-3 font-semibold">Produto</th>
                   <th scope="col" className="px-5 py-3 font-semibold">Lote</th>
+                  <th scope="col" className="px-5 py-3 font-semibold">Recebido em</th>
                   <th scope="col" className="px-5 py-3 text-right font-semibold">Quantidade</th>
                   <th scope="col" className="px-5 py-3 font-semibold">Validade</th>
                   <th scope="col" className="px-5 py-3 font-semibold">Situação</th>
@@ -148,8 +149,11 @@ export const TelaLotes: React.FC<TelaLotesProps> = ({
                       <td className="px-5 py-3 text-[17px] tabular-nums text-slate-700">
                         {lote.codigoLote || '—'}
                       </td>
+                      <td className="px-5 py-3 text-[15px] tabular-nums text-slate-600">
+                        {formatDateTimeBR(lote.criadoEm)}
+                      </td>
                       <td className="px-5 py-3 text-right text-[18px] font-bold tabular-nums text-slate-900">
-                        {formatGramas(lote.quantidadeAtual)}
+                        {lote.tipoVenda === 'G' ? formatGramas(lote.quantidadeAtual) : `${lote.quantidadeAtual} un`}
                       </td>
                       <td className="px-5 py-3 text-[17px] tabular-nums text-slate-700">
                         {lote.validade ? formatDateBR(`${lote.validade}T12:00:00`) : '—'}

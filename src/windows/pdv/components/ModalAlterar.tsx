@@ -37,7 +37,7 @@ export const ModalAlterar: React.FC<ModalAlterarProps> = ({
     <Modal
       aberto={aberto}
       titulo="Alterar venda"
-      descricao="Busque pelo número (ex.: V-20261208-0001) ou escolha uma venda recente."
+      descricao="Busque pelo número (ex.: V-09122026-0001) ou escolha uma venda recente."
       onFechar={onFechar}
       largura="md"
       rodape={

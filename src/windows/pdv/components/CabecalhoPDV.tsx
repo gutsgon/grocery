@@ -4,7 +4,7 @@
  */
 
 import React from 'react';
-import { ShoppingBag, AlertTriangle, Clock, Layout, Lock, Unlock } from 'lucide-react';
+import { ShoppingBag, AlertTriangle, Clock, Layout, Lock, Unlock, History, Ban } from 'lucide-react';
 import type { AlertaResumo, CashSession } from '../../../types';
 import { formatDateTimeBR } from '../../../lib/format';
 
@@ -16,6 +16,8 @@ export interface CabecalhoPDVProps {
   aoAbrirGestao: () => void;
   aoAlternarCaixa: () => void;
   aoVerAlertas: () => void;
+  aoVerHistorico: () => void;
+  aoCancelarVenda: () => void;
 }
 
 export const CabecalhoPDV: React.FC<CabecalhoPDVProps> = ({
@@ -26,6 +28,8 @@ export const CabecalhoPDV: React.FC<CabecalhoPDVProps> = ({
   aoAbrirGestao,
   aoAlternarCaixa,
   aoVerAlertas,
+  aoVerHistorico,
+  aoCancelarVenda,
 }) => {
   const caixaAberto = Boolean(sessao && sessao.status === 'ABERTO');
   const totalAlertas = alertas.total ?? 0;
@@ -85,6 +89,12 @@ export const CabecalhoPDV: React.FC<CabecalhoPDVProps> = ({
             <span className="tabular-nums">{relogio}</span>
           </div>
 
+          <button type="button" onClick={aoVerHistorico} data-testid="pdv-historico" className="flex min-h-[44px] items-center gap-2 rounded-xl border-2 border-slate-300 bg-white px-3 py-2 text-[16px] font-semibold text-slate-800 hover:bg-slate-100 focus:outline-none focus-visible:ring-4 focus-visible:ring-emerald-300">
+            <History className="h-5 w-5" aria-hidden="true" /> Histórico (F4)
+          </button>
+          <button type="button" onClick={aoCancelarVenda} data-testid="pdv-cancelar-venda" className="flex min-h-[44px] items-center gap-2 rounded-xl border-2 border-red-300 bg-red-50 px-3 py-2 text-[16px] font-semibold text-red-900 hover:bg-red-100 focus:outline-none focus-visible:ring-4 focus-visible:ring-red-300">
+            <Ban className="h-5 w-5" aria-hidden="true" /> Cancelar venda (F9)
+          </button>
           <button
             type="button"
             onClick={aoAbrirGestao}

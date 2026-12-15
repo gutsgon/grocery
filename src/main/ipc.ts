@@ -34,7 +34,10 @@ import {
   listBatchesForProduct,
   createBatch,
   entradaEstoque,
+  entradaEstoqueMultipla,
   getStockMovements,
+  saidaEstoque,
+  listarHistoricoEstoque,
   type SaveProductInput,
 } from './services/products';
 import {
@@ -481,6 +484,46 @@ export function registerIpcHandlers(): void {
       return resultado;
     },
 
+    'gestao:estoque:entradaMultipla': (payload: unknown) => {
+      const obj = exigirObjeto(payload, 'estoque:entradaMultipla');
+      const itens = arrayObrigatorio(obj, 'itens', (valor, indice) => {
+        const item = exigirObjeto(valor, 'itens[' + indice + ']');
+        return {
+          productId: textoObrigatorio(item, 'productId', { max: 100 }),
+          quantidade: inteiroObrigatorio(item, 'quantidade', { min: 1 }),
+          validade: dataISOOpcional(item, 'validade'),
+          custoCentavos: inteiroOpcional(item, 'custoCentavos', { min: 0 }),
+        };
+      }, 100);
+      const resultado = entradaEstoqueMultipla({ itens, idempotencyKey: textoObrigatorio(obj, 'idempotencyKey', { max: 200 }) }, textoObrigatorio(obj, 'ator', { max: 100 }));
+      if (resultado.ok) notificarDataChanged(['estoque', 'produtos', 'lotes', 'alertas']);
+      return resultado;
+    },
+
+    'gestao:estoque:saida': (payload: unknown) => {
+      const obj = exigirObjeto(payload, 'estoque:saida');
+      const resultado = saidaEstoque({
+        productId: textoObrigatorio(obj, 'productId', { max: 100 }),
+        quantidade: inteiroObrigatorio(obj, 'quantidade', { min: 1 }),
+        modo: enumObrigatorio(obj, 'modo', ['AUTOMATICO', 'MANUAL'] as const),
+        motivo: enumObrigatorio(obj, 'motivo', ['CONSUMO_INTERNO', 'PERDA', 'AVARIA', 'VENCIMENTO', 'OUTROS'] as const),
+        loteId: textoOpcional(obj, 'loteId', { max: 100 }),
+        observacao: textoOpcional(obj, 'observacao', { max: 500 }),
+        idempotencyKey: textoObrigatorio(obj, 'idempotencyKey', { max: 200 }),
+      }, textoObrigatorio(obj, 'ator', { max: 100 }));
+      if (resultado.ok) notificarDataChanged(['estoque', 'produtos', 'lotes', 'alertas']);
+      return resultado;
+    },
+
+    'gestao:estoque:historico': (payload: unknown) => {
+      const obj = exigirObjeto(payload ?? {}, 'estoque:historico');
+      return ok(listarHistoricoEstoque({
+        productId: textoOpcional(obj, 'productId', { max: 100 }),
+        tipo: enumOpcional(obj, 'tipo', ['ENTRADA', 'VENDA', 'ESTORNO', 'AJUSTE', 'PERDA'] as const),
+        limite: inteiroOpcional(obj, 'limite', { min: 1, max: 500 }) ?? 100,
+      }));
+    },
+
     'gestao:estoque:movimentos': (payload: unknown) => {
       const obj = exigirObjeto(payload, 'estoque:movimentos');
       const productId = textoObrigatorio(obj, 'productId', { max: 100 });
@@ -765,7 +808,10 @@ export const IPC_CHANNELS: readonly string[] = [
   'gestao:lotes:listarTodos',
   'gestao:lotes:criar',
   'gestao:estoque:entrada',
+  'gestao:estoque:entradaMultipla',
   'gestao:estoque:movimentos',
+  'gestao:estoque:saida',
+  'gestao:estoque:historico',
   'gestao:financeiro:listar',
   'gestao:financeiro:salvar',
   'gestao:financeiro:quitar',

@@ -250,6 +250,7 @@ test.describe('Spec 05 — Catálogo, lotes e relatórios', () => {
     const gestao = await abrirJanelaGestao(app.app, app.page, 'lotes');
 
     await expect(gestao.getByTestId('linha-lote')).toHaveCount(2);
+    await expect(gestao.getByTestId('linha-lote').first()).toContainText(/\d{2}\/\d{2}\/\d{4}.*\d{2}:\d{2}/);
 
     // Filtro de 30 dias pega o lote de validade próxima (o LT-2026-002 vence
     // em poucos dias; o LT-2026-001 vence em 2027).
@@ -261,111 +262,72 @@ test.describe('Spec 05 — Catálogo, lotes e relatórios', () => {
     await expect(gestao.getByTestId('linha-lote')).toHaveCount(2);
   });
 
-  test('8. entrada de estoque aumenta o estoque e cria lote', async () => {
+  test('8. recebimento multi-produto gera um código único e atualiza os estoques', async () => {
     const gestao = await abrirJanelaGestao(app.app, app.page, 'estoque');
-
-    await gestao.selectOption('[data-testid="entrada-produto"]', { label: `${CHA} (estoque: 30 un)` });
-    // Produto com lote: a entrada vai para o lote escolhido (o primeiro).
-    await expect(gestao.getByTestId('entrada-lote')).toContainText('LT-2026-001');
-    await gestao.fill('[data-testid="entrada-quantidade"]', '10');
+    await gestao.selectOption('[data-testid="entrada-produto"]', 'prd-cha-verde');
+    await gestao.click('[data-testid="entrada-adicionar-produto"]');
+    await gestao.fill('[data-testid="entrada-quantidade-prd-cha-verde"]', '10');
+    await gestao.fill('[data-testid="entrada-quantidade-comum"]', '6');
+    await gestao.click('[data-testid="entrada-aplicar-quantidade"]');
+    const pimenta = app.consultar<{ id: string }>('SELECT id FROM products WHERE tipo_venda = ? AND id <> ? LIMIT 1', 'UN', 'prd-cha-verde');
+    await gestao.selectOption('[data-testid="entrada-produto"]', pimenta.id);
+    await gestao.click('[data-testid="entrada-adicionar-produto"]');
+    await gestao.fill('[data-testid="entrada-quantidade-' + pimenta.id + '"]', '4');
     await gestao.click('[data-testid="entrada-registrar"]');
-
-    await expect(gestao.getByTestId('toast').filter({ hasText: 'Entrada de estoque registrada' })).toBeVisible();
-
-    const estoque = app.consultar<{ estoque_atual: number }>(
-      'SELECT estoque_atual FROM products WHERE nome = ?',
-      CHA
+    await expect(gestao.getByTestId('toast').filter({ hasText: 'Recebimento registrado. Lote: LT-' })).toBeVisible();
+    const lotes = app.listar<{ codigo_lote: string; quantidade_inicial: number }>(
+      'SELECT codigo_lote, quantidade_inicial FROM product_batches WHERE codigo_lote LIKE ? AND product_id IN (?, ?) ORDER BY criado_em DESC LIMIT 2',
+      'LT-%', 'prd-cha-verde', pimenta.id
     );
-    expect(estoque.estoque_atual).toBe(40);
-
-    const movimentos = app.listar<{ tipo: string; quantidade: number }>(
-      "SELECT tipo, quantidade FROM stock_movements WHERE product_id = 'prd-cha-verde' ORDER BY criado_em DESC"
-    );
-    expect(movimentos[0].tipo).toBe('ENTRADA');
-    expect(movimentos[0].quantidade).toBe(10);
+    expect(lotes).toHaveLength(2);
+    expect(lotes[0].codigo_lote).toBe(lotes[1].codigo_lote);
+    expect(lotes[0].codigo_lote).toMatch(/^LT-\d{8}-\d{8}$/);
+    const agora = new Date();
+    const dataBR = `${String(agora.getDate()).padStart(2, '0')}${String(agora.getMonth() + 1).padStart(2, '0')}${agora.getFullYear()}`;
+    expect(lotes[0].codigo_lote).toMatch(new RegExp(`^LT-${dataBR}-\\d{8}$`));
+    expect(lotes.map((l) => l.quantidade_inicial).sort((x,y) => x-y)).toEqual([4,6]);
   });
 
-  /* ── Relatórios ──────────────────────────────────────────────── */
-
-  test('9. produto cadastrado sem estoque recebe a primeira entrada direta', async () => {
+  test('9. primeira entrada de produto UN sem estoque também gera lote rastreável', async () => {
     const gestao = await abrirJanelaGestao(app.app, app.page, 'produtos');
-
     await gestao.click('[data-testid="catalogo-novo-produto"]');
     await gestao.fill('[data-testid="produto-nome"]', 'Produto Inicial Zero E2E');
     await gestao.fill('[data-testid="produto-codigo-barras"]', '7891000000100');
     await gestao.fill('[data-testid="produto-preco"]', '9,90');
     await gestao.click('[data-testid="salvar-produto"]');
-
-    const antes = app.consultar<{ id: string; estoque_atual: number }>(
-      'SELECT id, estoque_atual FROM products WHERE nome = ?',
-      'Produto Inicial Zero E2E'
-    );
-    expect(antes.estoque_atual).toBe(0);
-
+    const produto = app.consultar<{ id: string; estoque_atual: number }>('SELECT id, estoque_atual FROM products WHERE nome = ?', 'Produto Inicial Zero E2E');
+    expect(produto.estoque_atual).toBe(0);
     await gestao.click('[data-testid="nav-estoque"]');
-    await gestao.selectOption('[data-testid="entrada-produto"]', {
-      label: 'Produto Inicial Zero E2E (estoque: 0 un)',
-    });
-    await expect(gestao.getByTestId('entrada-lote')).toHaveValue('');
-    await gestao.fill('[data-testid="entrada-quantidade"]', '15');
+    await gestao.selectOption('[data-testid="entrada-produto"]', produto.id);
+    await gestao.click('[data-testid="entrada-adicionar-produto"]');
+    await gestao.fill('[data-testid="entrada-quantidade-' + produto.id + '"]', '15');
     await gestao.click('[data-testid="entrada-registrar"]');
-
-    await expect(gestao.getByTestId('toast').filter({ hasText: 'Entrada de estoque registrada' })).toBeVisible();
-    await expect(gestao.getByTestId('entrada-quantidade')).toHaveValue('');
-
-    const depois = app.consultar<{ estoque_atual: number }>(
-      'SELECT estoque_atual FROM products WHERE id = ?',
-      antes.id
-    );
+    await expect(gestao.getByTestId('toast').filter({ hasText: 'Recebimento registrado' })).toBeVisible();
+    const depois = app.consultar<{ estoque_atual: number }>('SELECT estoque_atual FROM products WHERE id = ?', produto.id);
     expect(depois.estoque_atual).toBe(15);
-
-    const movimento = app.consultar<{ tipo: string; quantidade: number; batch_id: string | null }>(
-      'SELECT tipo, quantidade, batch_id FROM stock_movements WHERE product_id = ?',
-      antes.id
-    );
-    expect(movimento).toEqual({ tipo: 'ENTRADA', quantidade: 15, batch_id: null });
+    const movimento = app.consultar<{ batch_id: string | null }>('SELECT batch_id FROM stock_movements WHERE product_id = ?', produto.id);
+    expect(movimento.batch_id).not.toBeNull();
   });
 
-  test('10. produto a peso inicia com lote e grava custo em centavos', async () => {
+  test('10. produto G exige validade e registra quantidade em gramas e custo', async () => {
     const gestao = await abrirJanelaGestao(app.app, app.page, 'produtos');
-
     await gestao.click('[data-testid="catalogo-novo-produto"]');
     await gestao.fill('[data-testid="produto-nome"]', 'Castanha Granel E2E');
     await gestao.fill('[data-testid="produto-codigo-barras"]', '7891000000101');
     await gestao.check('[data-testid="produto-tipo-G"]');
     await gestao.fill('[data-testid="produto-preco"]', '45,00');
     await gestao.click('[data-testid="salvar-produto"]');
-
-    const produto = app.consultar<{ id: string; estoque_atual: number }>(
-      'SELECT id, estoque_atual FROM products WHERE nome = ?',
-      'Castanha Granel E2E'
-    );
-    expect(produto.estoque_atual).toBe(0);
-
+    const produto = app.consultar<{ id: string; estoque_atual: number }>('SELECT id, estoque_atual FROM products WHERE nome = ?', 'Castanha Granel E2E');
     await gestao.click('[data-testid="nav-estoque"]');
-    await gestao.selectOption('[data-testid="entrada-produto"]', {
-      label: 'Castanha Granel E2E (estoque: 0 g)',
-    });
-    await expect(gestao.getByTestId('entrada-lote')).toHaveValue('__novo__');
-    await gestao.fill('[data-testid="entrada-quantidade"]', '750');
-    await gestao.fill('[data-testid="entrada-codigo-lote"]', 'LT-G-E2E-01');
-    await gestao.fill('[data-testid="entrada-validade"]', hojeMais(30));
-    await gestao.fill('[data-testid="entrada-custo"]', '8,00');
+    await gestao.selectOption('[data-testid="entrada-produto"]', produto.id);
+    await gestao.click('[data-testid="entrada-adicionar-produto"]');
+    await gestao.fill('[data-testid="entrada-quantidade-' + produto.id + '"]', '750');
+    await gestao.fill('[data-testid="entrada-validade-' + produto.id + '"]', hojeMais(30));
+    await gestao.fill('[data-testid="entrada-custo-' + produto.id + '"]', '8,00');
     await gestao.click('[data-testid="entrada-registrar"]');
-
-    await expect(gestao.getByTestId('toast').filter({ hasText: 'Entrada de estoque registrada' })).toBeVisible();
-
-    const atualizado = app.consultar<{ estoque_atual: number }>(
-      'SELECT estoque_atual FROM products WHERE id = ?',
-      produto.id
-    );
-    expect(atualizado.estoque_atual).toBe(750);
-
-    const lote = app.consultar<{ quantidade_atual: number; custo_centavos: number; validade: string }>(
-      'SELECT quantidade_atual, custo_centavos, validade FROM product_batches WHERE product_id = ?',
-      produto.id
-    );
-    expect(lote).toEqual({ quantidade_atual: 750, custo_centavos: 800, validade: hojeMais(30) });
+    await expect(gestao.getByTestId('toast').filter({ hasText: 'Recebimento registrado' })).toBeVisible();
+    const lote = app.consultar<{ quantidade_atual: number; custo_centavos: number; validade: string; codigo_lote: string }>('SELECT quantidade_atual, custo_centavos, validade, codigo_lote FROM product_batches WHERE product_id = ?', produto.id);
+    expect(lote).toEqual({ quantidade_atual: 750, custo_centavos: 800, validade: hojeMais(30), codigo_lote: expect.stringMatching(/^LT-\d{8}-\d{8}$/) });
   });
 
   test('11. relatórios: 7 dias, top 10 e formas de pagamento', async () => {

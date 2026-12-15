@@ -21,6 +21,12 @@ export function hojeLocalCompacto(): string {
   return hojeLocalISO().replace(/-/g, '');
 }
 
+/** Data local compacta no padrão brasileiro DDMMAAAA para códigos visíveis. */
+export function hojeLocalCompactoBR(): string {
+  const [ano, mes, dia] = hojeLocalISO().split('-');
+  return `${dia}${mes}${ano}`;
+}
+
 /**
  * Diferença em dias inteiros entre hoje (local) e uma data YYYY-MM-DD.
  * Negativo = a data já passou.

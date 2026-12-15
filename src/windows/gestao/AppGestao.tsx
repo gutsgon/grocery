@@ -18,6 +18,7 @@ import {
   BarChart3,
   Settings,
   MessageCircle,
+  ClipboardList,
 } from 'lucide-react';
 import type {
   AlertaListado,
@@ -27,6 +28,9 @@ import type {
   RelatorioVendas,
   ResumoFinanceiro,
   StatusOutbox,
+  HistoricoMovimentoEstoque,
+  MotivoSaidaEstoque,
+  ModoSaidaEstoque,
 } from '../../ipc-contract';
 import type { Expense, Product, ShopSettings, WhatsAppOutboxItem } from '../../types';
 import { ipcGestao, ouvirDataChanged, ouvirNavegar } from '../../lib/ipc-client';
@@ -42,6 +46,7 @@ import { TelaFinanceiro, type FiltroStatus } from './components/TelaFinanceiro';
 import { TelaCatalogo } from './components/TelaCatalogo';
 import { TelaLotes } from './components/TelaLotes';
 import { TelaEntradaEstoque } from './components/TelaEntradaEstoque';
+import { TelaMovimentacoesEstoque } from './components/TelaMovimentacoesEstoque';
 import { TelaRelatorios } from './components/TelaRelatorios';
 import { ModalNovaConta, type DadosNovaConta } from './components/ModalNovaConta';
 import { ModalQuitarConta, type FormaQuitacao } from './components/ModalQuitarConta';
@@ -54,6 +59,7 @@ const NAV = [
   { id: 'produtos', label: 'Catálogo', icon: Package },
   { id: 'lotes', label: 'Lotes & Validade', icon: ShieldAlert },
   { id: 'estoque', label: 'Entrada de Estoque', icon: Truck },
+  { id: 'movimentos', label: 'Movimentações', icon: ClipboardList },
   { id: 'alertas', label: 'Alertas', icon: ShieldAlert },
   { id: 'fila', label: 'Fila WhatsApp', icon: MessageCircle },
   { id: 'financeiro', label: 'Financeiro', icon: BarChart3 },
@@ -117,6 +123,7 @@ export const AppGestao: React.FC = () => {
   /** Lista completa de lotes — usada para escolher o lote na entrada. */
   const [todosLotes, setTodosLotes] = React.useState<GestaoLoteListado[]>([]);
   const [lotesVencendoDias, setLotesVencendoDias] = React.useState<number | undefined>(undefined);
+  const [historicoEstoque, setHistoricoEstoque] = React.useState<HistoricoMovimentoEstoque[]>([]);
 
   const [relatorio, setRelatorio] = React.useState<RelatorioVendas | undefined>(undefined);
   const [relatorioDias, setRelatorioDias] = React.useState(7);
@@ -156,6 +163,12 @@ export const AppGestao: React.FC = () => {
     else setErroCatalogo(mensagemErro(resultado.error));
   }, []);
 
+  const carregarHistoricoEstoque = React.useCallback(async () => {
+    const resultado = await ipcCatalogo.historicoEstoque({ limite: 100 });
+    if (resultado.ok) setHistoricoEstoque(resultado.data);
+    else setErroCatalogo(mensagemErro(resultado.error));
+  }, []);
+
   /** Carrega os lotes (com o filtro de vencimento). */
   const carregarLotes = React.useCallback(async () => {
     const [resultado, resultadoTodos] = await Promise.all([
@@ -188,6 +201,10 @@ export const AppGestao: React.FC = () => {
   React.useEffect(() => {
     void carregarLotes();
   }, [carregarLotes]);
+
+  React.useEffect(() => {
+    void carregarHistoricoEstoque();
+  }, [carregarHistoricoEstoque]);
 
   React.useEffect(() => {
     void carregarRelatorio();
@@ -274,12 +291,15 @@ export const AppGestao: React.FC = () => {
     void carregarOutbox();
     void carregarStatus();
     void carregarFinanceiro();
-  }, [carregarAlertas, carregarOutbox, carregarStatus, carregarFinanceiro]);
+  }, [carregarAlertas, carregarOutbox, carregarStatus, carregarFinanceiro, carregarHistoricoEstoque]);
 
   React.useEffect(() => {
     return ouvirDataChanged((entities) => {
       if (entities.includes('alertas') || entities.includes('lotes') || entities.includes('produtos')) {
         void carregarAlertas();
+      }
+      if (entities.includes('estoque') || entities.includes('lotes') || entities.includes('produtos')) {
+        void carregarHistoricoEstoque();
       }
       if (entities.includes('outbox')) {
         void carregarOutbox();
@@ -367,42 +387,37 @@ export const AppGestao: React.FC = () => {
   }
 
   async function registrarEntrada(dados: {
-    productId: string;
-    quantidade: number;
-    loteId?: string;
-    codigoLote: string;
-    validade: string;
-    custoCentavos: number;
+    itens: Array<{ productId: string; quantidade: number; validade?: string; custoCentavos: number }>;
     idempotencyKey: string;
   }): Promise<boolean> {
     setOcupado(true);
     setErroCatalogo('');
     try {
-      const resultado = await ipcCatalogo.entradaEstoque({
-        productId: dados.productId,
-        quantidade: dados.quantidade,
-        loteId: dados.loteId,
-        codigoLote: dados.codigoLote || undefined,
-        validade: dados.validade || undefined,
-        custoCentavos: dados.custoCentavos,
+      const resultado = await ipcCatalogo.entradaEstoqueMultipla({
+        itens: dados.itens,
         idempotencyKey: dados.idempotencyKey,
         ator: 'Dono',
       });
-      if (!resultado.ok) {
-        setErroCatalogo(mensagemErro(resultado.error));
-        return false;
-      }
-      mostrarToast('Entrada de estoque registrada.');
-      await Promise.all([
-        carregarCatalogo(),
-        carregarTodosProdutos(),
-        carregarLotes(),
-        carregarAlertas(),
-      ]);
+      if (!resultado.ok) { setErroCatalogo(mensagemErro(resultado.error)); return false; }
+      mostrarToast('Recebimento registrado. Lote: ' + resultado.data.codigoLote);
+      await Promise.all([carregarCatalogo(), carregarTodosProdutos(), carregarLotes(), carregarHistoricoEstoque(), carregarAlertas()]);
       return true;
-    } finally {
-      setOcupado(false);
-    }
+    } finally { setOcupado(false); }
+  }
+
+  async function registrarSaida(dados: {
+    productId: string; quantidade: number; modo: ModoSaidaEstoque; motivo: MotivoSaidaEstoque;
+    loteId?: string; observacao?: string; idempotencyKey: string;
+  }): Promise<boolean> {
+    setOcupado(true);
+    setErroCatalogo('');
+    try {
+      const resultado = await ipcCatalogo.saidaEstoque({ ...dados, ator: 'Dono' });
+      if (!resultado.ok) { setErroCatalogo(mensagemErro(resultado.error)); return false; }
+      mostrarToast('Saída registrada. Estoque atualizado e movimentação gravada.');
+      await Promise.all([carregarCatalogo(), carregarTodosProdutos(), carregarLotes(), carregarHistoricoEstoque(), carregarAlertas()]);
+      return true;
+    } finally { setOcupado(false); }
   }
 
   /* Financeiro (Spec 05) */
@@ -790,10 +805,21 @@ export const AppGestao: React.FC = () => {
         {rota === 'estoque' && (
           <TelaEntradaEstoque
             produtos={todosProdutos}
-            lotes={todosLotes}
             ocupado={ocupado}
             erro={erroCatalogo || undefined}
             aoRegistrar={(dados) => registrarEntrada(dados)}
+          />
+        )}
+
+        {rota === 'movimentos' && (
+          <TelaMovimentacoesEstoque
+            produtos={todosProdutos}
+            lotes={todosLotes}
+            historico={historicoEstoque}
+            ocupado={ocupado}
+            erro={erroCatalogo || undefined}
+            aoRegistrar={(dados) => registrarSaida(dados)}
+            aoAtualizar={() => { void carregarHistoricoEstoque(); }}
           />
         )}
 

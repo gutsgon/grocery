@@ -13,11 +13,12 @@
  */
 
 import Database from 'better-sqlite3';
+import { randomInt } from 'node:crypto';
 import { getDb, withTransaction } from '../db/db';
 import type { Product, ProductBatch } from '../../types';
 import { ok, fail, type Result } from '../../lib/result';
 import { hojeLocalISO } from '../../lib/data-local';
-import { ESCOPO_ESTOQUE_ENTRADA, chaveRegistrada, registrarChave } from './idempotencia';
+import { ESCOPO_ESTOQUE_ENTRADA, ESCOPO_ESTOQUE_SAIDA, chaveRegistrada, registrarChave } from './idempotencia';
 
 const now = () => new Date().toISOString();
 
@@ -221,7 +222,7 @@ export function listAllBatches(vencendoDias?: number): Array<
 > {
   const db = getDb();
   let sql = `
-    SELECT b.*, p.nome AS produto_nome
+    SELECT b.*, p.nome AS produto_nome, p.tipo_venda AS tipo_venda
     FROM product_batches b
     JOIN products p ON p.id = b.product_id
     WHERE 1=1
@@ -238,7 +239,7 @@ export function listAllBatches(vencendoDias?: number): Array<
   sql += ` ORDER BY (b.validade IS NULL), b.validade ASC, b.recebido_em ASC`;
 
   const rows = db.prepare(sql).all(params) as DbRow[];
-  return rows.map((row) => ({ ...mapBatch(row), produtoNome: String(row.produto_nome) }));
+  return rows.map((row) => ({ ...mapBatch(row), produtoNome: String(row.produto_nome), tipoVenda: row.tipo_venda === 'G' ? 'G' as const : 'UN' as const }));
 }
 
 function getEstoqueBaixoPadrao(): number {
@@ -691,6 +692,245 @@ export function entradaEstoque(input: EntradaEstoqueInput, ator: string): Result
   } catch (error: unknown) {
     return fail('DB', error instanceof Error ? error.message : 'Erro na entrada de estoque');
   }
+}
+
+
+export interface EntradaEstoqueItemInput {
+  productId: string;
+  quantidade: number;
+  validade?: string;
+  custoCentavos?: number;
+}
+
+export interface EntradaEstoqueMultiplaInput {
+  itens: EntradaEstoqueItemInput[];
+  idempotencyKey: string;
+}
+
+function gerarCodigoRecebimento(d: Database.Database, ts: string): string {
+  const data = new Date(ts);
+  const prefixo = 'LT-' + String(data.getDate()).padStart(2, '0') + String(data.getMonth() + 1).padStart(2, '0') + data.getFullYear() + '-';
+  for (let tentativa = 0; tentativa < 20; tentativa += 1) {
+    const codigo = prefixo + String(randomInt(0, 100_000_000)).padStart(8, '0');
+    const existe = d.prepare('SELECT 1 FROM product_batches WHERE codigo_lote = ? LIMIT 1').get(codigo);
+    if (!existe) return codigo;
+  }
+  throw new Error('Não foi possível gerar um código único para o recebimento. Tente novamente.');
+}
+
+/** Registra todos os itens de um recebimento sob um único código, numa transação. */
+export function entradaEstoqueMultipla(input: EntradaEstoqueMultiplaInput, ator: string): Result<{ codigoLote: string }> {
+  const db = getDb();
+  if (!input.idempotencyKey?.trim()) return fail('VALIDACAO', 'Chave de idempotência é obrigatória');
+  if (!Array.isArray(input.itens) || input.itens.length < 1 || input.itens.length > 100) {
+    return fail('VALIDACAO', 'Selecione entre 1 e 100 produtos para o recebimento');
+  }
+  const ids = input.itens.map((item) => item.productId);
+  if (new Set(ids).size !== ids.length) return fail('VALIDACAO', 'Remova produtos duplicados da lista de recebimento');
+  for (const item of input.itens) {
+    if (!item.productId || !Number.isSafeInteger(item.quantidade) || item.quantidade <= 0) {
+      return fail('VALIDACAO', 'Cada produto precisa de uma quantidade inteira maior que zero');
+    }
+    if (item.custoCentavos !== undefined && (!Number.isSafeInteger(item.custoCentavos) || item.custoCentavos < 0)) {
+      return fail('VALIDACAO', 'Custo inválido em um dos produtos');
+    }
+    if (item.validade && !/^\d{4}-\d{2}-\d{2}$/.test(item.validade)) {
+      return fail('VALIDACAO', 'Validade inválida em um dos produtos');
+    }
+  }
+  try {
+    return withTransaction(db, (d) => {
+      const ts = now();
+      if (chaveRegistrada(d, ESCOPO_ESTOQUE_ENTRADA, input.idempotencyKey)) {
+        const anterior = d.prepare('SELECT entidade_id FROM idempotency_keys WHERE escopo = ? AND chave = ?').get(ESCOPO_ESTOQUE_ENTRADA, input.idempotencyKey) as { entidade_id?: string } | undefined;
+        return ok({ codigoLote: anterior?.entidade_id ?? '' });
+      }
+      const produtos = input.itens.map((item) => {
+        const produto = d.prepare('SELECT id, nome, tipo_venda FROM products WHERE id = ? AND ativo = 1').get(item.productId) as { id: string; nome: string; tipo_venda: string } | undefined;
+        if (!produto) throw new Error('Um dos produtos selecionados não existe ou está inativo.');
+        if (produto.tipo_venda === 'G' && !item.validade) throw new Error('Informe a validade do produto vendido por peso: ' + produto.nome + '.');
+        return { item, produto };
+      });
+      // If a UN product had stock without lot tracking, move that pre-existing balance
+      // into a neutral, no-expiry batch so the batch ledger remains consistent.
+      for (const { item, produto } of produtos) {
+        if (produto.tipo_venda !== 'G') {
+          const quantidadeLotes = d.prepare('SELECT COUNT(*) AS total FROM product_batches WHERE product_id = ?').get(item.productId) as { total: number };
+          const saldo = d.prepare('SELECT estoque_atual FROM products WHERE id = ?').get(item.productId) as { estoque_atual: number };
+          if (Number(quantidadeLotes.total) === 0 && Number(saldo.estoque_atual) > 0) {
+            const existente = inserirLote(d, { productId: item.productId, codigoLote: 'SALDO-ANTERIOR', quantidade: Number(saldo.estoque_atual) }, ts);
+            if (!existente.ok) throw new Error(existente.error.message);
+          }
+        }
+      }
+      const codigoLote = gerarCodigoRecebimento(d, ts);
+      for (const { item, produto } of produtos) {
+        const lote = inserirLote(d, {
+          productId: item.productId,
+          codigoLote,
+          quantidade: item.quantidade,
+          validade: item.validade,
+          custoCentavos: item.custoCentavos,
+        }, ts);
+        if (!lote.ok) throw new Error(lote.error.message);
+        d.prepare('UPDATE products SET estoque_atual = estoque_atual + ?, atualizado_em = ? WHERE id = ?').run(item.quantidade, ts, item.productId);
+        d.prepare("INSERT INTO stock_movements (product_id, batch_id, tipo, quantidade, motivo, criado_em) VALUES (?, ?, 'ENTRADA', ?, ?, ?)").run(item.productId, lote.data.id, item.quantidade, 'Recebimento ' + codigoLote, ts);
+        d.prepare("INSERT INTO audit_log (ator, acao, entidade, entidade_id, detalhe_json, criado_em) VALUES (?, 'Recebimento de estoque', 'ProductBatch', ?, ?, ?)").run(ator, lote.data.id, JSON.stringify({ codigoLote, ...item, produto: produto.nome }), ts);
+      }
+      registrarChave(d, ESCOPO_ESTOQUE_ENTRADA, input.idempotencyKey, codigoLote, ts);
+      return ok({ codigoLote });
+    });
+  } catch (error: unknown) {
+    return fail('DB', error instanceof Error ? error.message : 'Erro ao registrar recebimento');
+  }
+}
+
+
+export type MotivoSaidaEstoque = 'CONSUMO_INTERNO' | 'PERDA' | 'AVARIA' | 'VENCIMENTO' | 'OUTROS';
+export type ModoSaidaEstoque = 'AUTOMATICO' | 'MANUAL';
+
+export interface SaidaEstoqueInput {
+  productId: string;
+  quantidade: number;
+  modo: ModoSaidaEstoque;
+  motivo: MotivoSaidaEstoque;
+  loteId?: string;
+  observacao?: string;
+  idempotencyKey: string;
+}
+
+export interface SaidaEstoqueResultado {
+  movimentos: number;
+  replayed?: boolean;
+}
+
+const MOTIVOS_SAIDA_VALIDOS: readonly MotivoSaidaEstoque[] = [
+  'CONSUMO_INTERNO', 'PERDA', 'AVARIA', 'VENCIMENTO', 'OUTROS',
+];
+
+/** Baixa confirmada pelo operador; o modo automático apenas escolhe lotes por FEFO. */
+export function saidaEstoque(input: SaidaEstoqueInput, ator: string): Result<SaidaEstoqueResultado> {
+  const productId = input.productId?.trim();
+  const observacao = input.observacao?.trim() || undefined;
+  if (!productId) return fail('VALIDACAO', 'Produto é obrigatório');
+  if (!Number.isSafeInteger(input.quantidade) || input.quantidade <= 0) return fail('VALIDACAO', 'Quantidade deve ser um inteiro maior que zero');
+  if (input.modo !== 'AUTOMATICO' && input.modo !== 'MANUAL') return fail('VALIDACAO', 'Modo de baixa inválido');
+  if (!MOTIVOS_SAIDA_VALIDOS.includes(input.motivo)) return fail('VALIDACAO', 'Motivo da saída inválido');
+  if (input.motivo === 'OUTROS' && !observacao) return fail('VALIDACAO', 'Descreva o motivo da saída');
+  if (!input.idempotencyKey?.trim()) return fail('VALIDACAO', 'Chave de idempotência é obrigatória');
+  if (!ator?.trim()) return fail('VALIDACAO', 'Responsável pela movimentação é obrigatório');
+
+  try {
+    return withTransaction(getDb(), (d) => {
+      const ts = now();
+      if (chaveRegistrada(d, ESCOPO_ESTOQUE_SAIDA, input.idempotencyKey)) return ok({ movimentos: 0, replayed: true });
+      const produto = d.prepare('SELECT id, nome, tipo_venda, estoque_atual FROM products WHERE id = ? AND ativo = 1')
+        .get(productId) as { id: string; nome: string; tipo_venda: 'UN' | 'G'; estoque_atual: number } | undefined;
+      if (!produto) return fail('NAO_ENCONTRADO', 'Produto não encontrado ou inativo');
+      if (input.quantidade > Number(produto.estoque_atual)) return fail('ESTOQUE_INSUFICIENTE', 'A quantidade informada é maior que o estoque disponível');
+
+      const resumo = d.prepare('SELECT COUNT(*) AS total, COALESCE(SUM(quantidade_atual), 0) AS saldo FROM product_batches WHERE product_id = ?')
+        .get(productId) as { total: number; saldo: number };
+      const controlaLote = Number(resumo.total) > 0 || produto.tipo_venda === 'G';
+      if (controlaLote && Number(resumo.saldo) !== Number(produto.estoque_atual)) {
+        return fail('LOTE_INCONSISTENTE', 'O saldo dos lotes não corresponde ao estoque do produto. Confira o histórico antes de registrar a saída.');
+      }
+
+      type LoteSaida = { id: string; codigo_lote: string; validade: string | null; quantidade_atual: number };
+      let alocacoes: Array<{ lote: LoteSaida | null; quantidade: number }> = [];
+      if (!controlaLote) {
+        if (input.loteId) return fail('VALIDACAO', 'Este produto não possui controle por lote');
+        alocacoes = [{ lote: null, quantidade: input.quantidade }];
+      } else if (input.modo === 'MANUAL') {
+        if (!input.loteId) return fail('VALIDACAO', 'Selecione o lote de origem para a baixa manual');
+        const lote = d.prepare('SELECT id, codigo_lote, validade, quantidade_atual FROM product_batches WHERE id = ? AND product_id = ?')
+          .get(input.loteId, productId) as LoteSaida | undefined;
+        if (!lote) return fail('NAO_ENCONTRADO', 'Lote não encontrado para este produto');
+        if (Number(lote.quantidade_atual) < input.quantidade) return fail('ESTOQUE_INSUFICIENTE', 'O lote selecionado não possui quantidade suficiente');
+        const vencido = Boolean(lote.validade && lote.validade < hojeLocalISO());
+        if (input.motivo === 'VENCIMENTO' && !vencido) return fail('VALIDACAO', 'Para baixa por vencimento, selecione um lote cuja validade já passou');
+        if (input.motivo !== 'VENCIMENTO' && vencido) return fail('VALIDACAO', 'Este lote está vencido. Utilize o motivo Vencimento para registrar a baixa');
+        alocacoes = [{ lote, quantidade: input.quantidade }];
+      } else {
+        const filtroValidade = input.motivo === 'VENCIMENTO'
+          ? 'AND validade IS NOT NULL AND validade < ?'
+          : 'AND (validade IS NULL OR validade >= ?)';
+        const lotes = d.prepare(
+          'SELECT id, codigo_lote, validade, quantidade_atual FROM product_batches WHERE product_id = ? AND quantidade_atual > 0 ' +
+          filtroValidade + ' ORDER BY (validade IS NULL) ASC, validade ASC, recebido_em ASC, criado_em ASC'
+        ).all(productId, hojeLocalISO()) as LoteSaida[];
+        let restante = input.quantidade;
+        for (const lote of lotes) {
+          if (restante <= 0) break;
+          const quantidade = Math.min(restante, Number(lote.quantidade_atual));
+          if (quantidade > 0) { alocacoes.push({ lote, quantidade }); restante -= quantidade; }
+        }
+        if (restante > 0) return fail('ESTOQUE_INSUFICIENTE',
+          input.motivo === 'VENCIMENTO' ? 'Não há quantidade vencida suficiente para essa baixa' : 'Não há estoque válido suficiente nos lotes para essa baixa');
+      }
+
+      const tipoMovimento = ['PERDA', 'AVARIA', 'VENCIMENTO'].includes(input.motivo) ? 'PERDA' : 'AJUSTE';
+      const detalhes: Array<{ movimentoId: number; loteId?: string; codigoLote?: string; quantidade: number }> = [];
+      for (const alocacao of alocacoes) {
+        if (alocacao.lote) {
+          const alterado = d.prepare('UPDATE product_batches SET quantidade_atual = quantidade_atual - ? WHERE id = ? AND quantidade_atual >= ?')
+            .run(alocacao.quantidade, alocacao.lote.id, alocacao.quantidade);
+          if (alterado.changes !== 1) return fail('ESTOQUE_INSUFICIENTE', 'O saldo do lote mudou. Atualize a tela e tente novamente');
+        }
+        const movimento = d.prepare('INSERT INTO stock_movements (product_id, batch_id, tipo, quantidade, motivo, criado_em) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(productId, alocacao.lote?.id ?? null, tipoMovimento, -alocacao.quantidade,
+            input.motivo + (observacao ? ': ' + observacao : ''), ts);
+        detalhes.push({ movimentoId: Number(movimento.lastInsertRowid), loteId: alocacao.lote?.id,
+          codigoLote: alocacao.lote?.codigo_lote, quantidade: alocacao.quantidade });
+      }
+      const alterado = d.prepare('UPDATE products SET estoque_atual = estoque_atual - ?, atualizado_em = ? WHERE id = ? AND estoque_atual >= ?')
+        .run(input.quantidade, ts, productId, input.quantidade);
+      if (alterado.changes !== 1) return fail('ESTOQUE_INSUFICIENTE', 'O saldo do produto mudou. Atualize a tela e tente novamente');
+
+      for (const detalhe of detalhes) {
+        d.prepare('INSERT INTO audit_log (ator, acao, entidade, entidade_id, detalhe_json, criado_em) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(ator.trim(), 'Stock Outflow', 'StockMovement', detalhe.movimentoId.toString(), JSON.stringify({
+            productId, produto: produto.nome, motivo: input.motivo, modo: input.modo,
+            quantidade: detalhe.quantidade, unidade: produto.tipo_venda === 'G' ? 'g' : 'un',
+            loteId: detalhe.loteId, codigoLote: detalhe.codigoLote, observacao,
+            idempotencyKey: input.idempotencyKey,
+          }), ts);
+      }
+      registrarChave(d, ESCOPO_ESTOQUE_SAIDA, input.idempotencyKey, productId, ts);
+      return ok({ movimentos: detalhes.length });
+    });
+  } catch (error: unknown) {
+    return fail('DB', error instanceof Error ? error.message : 'Erro ao registrar saída de estoque');
+  }
+}
+
+export interface HistoricoMovimentoEstoque {
+  id: number; productId: string; produtoNome: string; tipoVenda: 'UN' | 'G';
+  tipo: string; quantidade: number; criadoEm: string; motivo?: string;
+  batchId?: string; codigoLote?: string; ator?: string;
+}
+export function listarHistoricoEstoque(filtro: {
+  productId?: string; tipo?: 'ENTRADA' | 'VENDA' | 'ESTORNO' | 'AJUSTE' | 'PERDA'; limite?: number;
+} = {}): HistoricoMovimentoEstoque[] {
+  const db = getDb();
+  const limite = Math.min(500, Math.max(1, Math.trunc(filtro.limite ?? 100)));
+  let sql = 'SELECT sm.id, sm.product_id, p.nome AS produto_nome, p.tipo_venda, sm.tipo, sm.quantidade, sm.criado_em, sm.motivo, sm.batch_id, b.codigo_lote, ' +
+    '(SELECT a.ator FROM audit_log a WHERE a.entidade = ? AND a.entidade_id = CAST(sm.id AS TEXT) AND a.acao = ? ORDER BY a.id DESC LIMIT 1) AS ator ' +
+    'FROM stock_movements sm JOIN products p ON p.id = sm.product_id LEFT JOIN product_batches b ON b.id = sm.batch_id WHERE 1 = 1';
+  const params: Array<string | number> = ['StockMovement', 'Stock Outflow'];
+  if (filtro.productId) { sql += ' AND sm.product_id = ?'; params.push(filtro.productId); }
+  if (filtro.tipo) { sql += ' AND sm.tipo = ?'; params.push(filtro.tipo); }
+  sql += ' ORDER BY sm.criado_em DESC, sm.id DESC LIMIT ?';
+  params.push(limite);
+  return (db.prepare(sql).all(...params) as DbRow[]).map((row) => ({
+    id: Number(row.id), productId: String(row.product_id), produtoNome: String(row.produto_nome),
+    tipoVenda: row.tipo_venda === 'G' ? 'G' : 'UN', tipo: String(row.tipo),
+    quantidade: Number(row.quantidade), criadoEm: String(row.criado_em),
+    motivo: row.motivo ? String(row.motivo) : undefined,
+    batchId: row.batch_id ? String(row.batch_id) : undefined,
+    codigoLote: row.codigo_lote ? String(row.codigo_lote) : undefined,
+    ator: row.ator ? String(row.ator) : undefined,
+  }));
 }
 
 export interface StockMovement {

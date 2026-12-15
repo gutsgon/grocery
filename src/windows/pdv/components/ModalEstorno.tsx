@@ -20,10 +20,12 @@ export interface ItemEstornoSelecionado {
 export interface ModalEstornoProps {
   aberto: boolean;
   venda?: Sale;
+  vendasRecentes: Sale[];
   itens: SaleItem[];
   carregando: boolean;
   onFechar: () => void;
   aoBuscarPorNumero: (numero: string) => void;
+  aoSelecionarVenda: (venda: Sale) => void;
   aoCancelarVenda: (venda: Sale, motivo: string, devolverEstoque: boolean) => void;
   aoEstornarItens: (venda: Sale, selecoes: ItemEstornoSelecionado[], motivo: string, devolverEstoque: boolean) => void;
   aoAbrirCaixa: () => void;
@@ -41,10 +43,12 @@ const MOTIVOS = [
 export const ModalEstorno: React.FC<ModalEstornoProps> = ({
   aberto,
   venda,
+  vendasRecentes,
   itens,
   carregando,
   onFechar,
   aoBuscarPorNumero,
+  aoSelecionarVenda,
   aoCancelarVenda,
   aoEstornarItens,
   aoAbrirCaixa,
@@ -155,7 +159,7 @@ export const ModalEstorno: React.FC<ModalEstornoProps> = ({
             id="pdv-estorno-numero"
             value={numero}
             onChange={(e) => setNumero(e.target.value)}
-            placeholder="Número da venda (ex.: V-20261208-0001)"
+            placeholder="Número da venda (ex.: V-09122026-0001)"
             autoComplete="off"
             className="min-h-[48px] w-full rounded-xl border-2 border-slate-300 bg-white pl-10 pr-3 text-[20px] focus:border-emerald-600 focus:outline-none focus-visible:ring-4 focus-visible:ring-emerald-200"
           />
@@ -166,6 +170,32 @@ export const ModalEstorno: React.FC<ModalEstornoProps> = ({
       </form>
 
       {carregando && <p className="mt-4 text-[18px] text-slate-500">Carregando…</p>}
+
+      <section className="mt-5" aria-label="Vendas recentes">
+        <h3 className="text-[18px] font-bold text-slate-800">Últimas vendas — selecione pelo horário</h3>
+        {vendasRecentes.length === 0 ? (
+          <p className="mt-2 text-[16px] text-slate-500">Nenhuma venda recente encontrada.</p>
+        ) : (
+          <ul className="mt-2 max-h-56 divide-y divide-slate-200 overflow-y-auto rounded-lg border border-slate-200">
+            {vendasRecentes.map((recente) => (
+              <li key={recente.id}>
+                <button
+                  type="button"
+                  onClick={() => aoSelecionarVenda(recente)}
+                  data-testid="estorno-venda-recente"
+                  className={`flex min-h-[60px] w-full items-center justify-between gap-3 px-3 py-2 text-left hover:bg-emerald-50 focus:outline-none focus-visible:ring-4 focus-visible:ring-emerald-300 ${venda?.id === recente.id ? 'bg-emerald-50' : 'bg-white'}`}
+                >
+                  <span className="min-w-0">
+                    <span className="block text-[18px] font-bold tabular-nums text-slate-900">{formatDateTimeBR(recente.criadoEm)} · {recente.numero}</span>
+                    <span className="block text-[14px] text-slate-500">{recente.status === 'CONFIRMADA' ? 'Confirmada' : recente.status === 'CANCELADA' ? 'Cancelada' : 'Estorno parcial'}</span>
+                  </span>
+                  <span className="shrink-0 text-[18px] font-bold tabular-nums text-slate-900">{formatBRL(recente.totalCentavos)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       {venda && (
         <div className="mt-5 rounded-xl border-2 border-slate-200 bg-slate-50 p-4">

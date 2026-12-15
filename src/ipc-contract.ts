@@ -59,7 +59,10 @@ export const IPC_GESTAO = {
   lotesListarTodos: 'gestao:lotes:listarTodos',
   lotesCriar: 'gestao:lotes:criar',
   estoqueEntrada: 'gestao:estoque:entrada',
+  estoqueEntradaMultipla: 'gestao:estoque:entradaMultipla',
   estoqueMovimentos: 'gestao:estoque:movimentos',
+  estoqueSaida: 'gestao:estoque:saida',
+  estoqueHistorico: 'gestao:estoque:historico',
   relatoriosVendas: 'gestao:relatorios:vendas',
   financeiroListar: 'gestao:financeiro:listar',
   financeiroSalvar: 'gestao:financeiro:salvar',
@@ -261,6 +264,40 @@ export interface GestaoLoteReq {
   ator: string;
 }
 
+export interface GestaoEntradaEstoqueMultiplaReq {
+  itens: Array<{ productId: string; quantidade: number; validade?: string; custoCentavos?: number }>;
+  idempotencyKey: string;
+  ator: string;
+}
+
+export type MotivoSaidaEstoque = 'CONSUMO_INTERNO' | 'PERDA' | 'AVARIA' | 'VENCIMENTO' | 'OUTROS';
+export type ModoSaidaEstoque = 'AUTOMATICO' | 'MANUAL';
+
+export interface GestaoSaidaEstoqueReq {
+  productId: string;
+  quantidade: number;
+  modo: ModoSaidaEstoque;
+  motivo: MotivoSaidaEstoque;
+  loteId?: string;
+  observacao?: string;
+  idempotencyKey: string;
+  ator: string;
+}
+
+export interface HistoricoMovimentoEstoque {
+  id: number;
+  productId: string;
+  produtoNome: string;
+  tipoVenda: TipoVenda;
+  tipo: string;
+  quantidade: number;
+  criadoEm: string;
+  motivo?: string;
+  batchId?: string;
+  codigoLote?: string;
+  ator?: string;
+}
+
 export interface GestaoEntradaEstoqueReq {
   productId: string;
   quantidade: number;
@@ -313,6 +350,7 @@ export interface GestaoCategoria {
 /** Lote com o nome do produto (para a tela "Lotes & Validade"). */
 export interface GestaoLoteListado {
   id: string;
+  tipoVenda: TipoVenda;
   productId: string;
   produtoNome: string;
   codigoLote: string;
@@ -321,6 +359,7 @@ export interface GestaoLoteListado {
   validade?: string;
   custoCentavos: number;
   recebidoEm: string;
+  criadoEm: string;
 }
 
 /** Vendas de um dia (relatório "vendas por dia"). */
@@ -456,6 +495,9 @@ export type IPCHandlers = {
   >;
   [IPC_GESTAO.lotesCriar]: (req: GestaoLoteReq) => Promise<Result<ProductBatch>>;
   [IPC_GESTAO.estoqueEntrada]: (req: GestaoEntradaEstoqueReq) => Promise<Result<void>>;
+  [IPC_GESTAO.estoqueEntradaMultipla]: (req: GestaoEntradaEstoqueMultiplaReq) => Promise<Result<{ codigoLote: string }>>;
+  [IPC_GESTAO.estoqueSaida]: (req: GestaoSaidaEstoqueReq) => Promise<Result<{ movimentos: number; replayed?: boolean }>>;
+  [IPC_GESTAO.estoqueHistorico]: (req?: { productId?: string; tipo?: 'ENTRADA' | 'VENDA' | 'ESTORNO' | 'AJUSTE' | 'PERDA'; limite?: number }) => Promise<Result<HistoricoMovimentoEstoque[]>>;
   [IPC_GESTAO.estoqueMovimentos]: (req: { productId: string; limite?: number }) => Promise<
     Result<
       Array<{

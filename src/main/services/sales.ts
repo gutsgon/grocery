@@ -20,7 +20,7 @@ import Database from 'better-sqlite3';
 import { getDb, withTransaction } from '../db/db';
 import type { Sale, SaleItem, CartItem } from '../../types';
 import { Result, ok, fail } from '../../lib/result';
-import { hojeLocalCompacto, hojeLocalISO } from '../../lib/data-local';
+import { hojeLocalCompacto, hojeLocalCompactoBR, hojeLocalISO } from '../../lib/data-local';
 import {
   ESCOPO_VENDA_ALTERAR,
   ESCOPO_VENDA_CANCELAR,
@@ -90,7 +90,7 @@ function gerarNumeroVenda(d: Database.Database): string {
     d.prepare('INSERT INTO counters (nome, valor) VALUES (?, ?)').run(nomeCounter, proximo);
   }
 
-  return `V-${hoje}-${String(proximo).padStart(4, '0')}`;
+  return `V-${hojeLocalCompactoBR()}-${String(proximo).padStart(4, '0')}`;
 }
 
 /* ── FEFO ─────────────────────────────────────────────────────── */
