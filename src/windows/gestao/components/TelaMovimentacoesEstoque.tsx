@@ -1,9 +1,10 @@
 import React from 'react';
-import { ArrowDownToLine, History, RefreshCw, Search } from 'lucide-react';
+import { ArrowDownToLine, History, RefreshCw } from 'lucide-react';
 import type { Product } from '../../../types';
 import type { GestaoLoteListado, HistoricoMovimentoEstoque, MotivoSaidaEstoque, ModoSaidaEstoque } from '../../../ipc-contract';
 import { formatGramas } from '../../../lib/format';
 import { Botao } from '../../../components/ui/Botao';
+import { BuscaSelecionavel } from '../../../components/ui/BuscaSelecionavel';
 
 export interface TelaMovimentacoesEstoqueProps {
   produtos: Product[];
@@ -52,8 +53,10 @@ function motivoTexto(valor?: string): string {
 export const TelaMovimentacoesEstoque: React.FC<TelaMovimentacoesEstoqueProps> = ({
   produtos, lotes, historico, ocupado, erro, aoRegistrar, aoAtualizar,
 }) => {
-  const [buscaProduto, setBuscaProduto] = React.useState('');
   const [productId, setProductId] = React.useState('');
+  const [buscaLote, setBuscaLote] = React.useState('');
+  const [validadeDe, setValidadeDe] = React.useState('');
+  const [validadeAte, setValidadeAte] = React.useState('');
   const [quantidade, setQuantidade] = React.useState('');
   const [modo, setModo] = React.useState<ModoSaidaEstoque>('AUTOMATICO');
   const [motivo, setMotivo] = React.useState<MotivoSaidaEstoque>('CONSUMO_INTERNO');
@@ -66,8 +69,12 @@ export const TelaMovimentacoesEstoque: React.FC<TelaMovimentacoesEstoqueProps> =
   const [historicoExpandido, setHistoricoExpandido] = React.useState(false);
   const tentativaRef = React.useRef<{ assinatura: string; chave: string } | null>(null);
 
-  const disponiveis = produtos.filter((p) => p.ativo && p.estoqueAtual > 0 &&
-    (!buscaProduto.trim() || p.nome.toLocaleLowerCase('pt-BR').normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes(buscaProduto.trim().toLocaleLowerCase('pt-BR').normalize('NFD').replace(/[\u0300-\u036f]/g, ''))));
+  const disponiveis = produtos.filter((p) => p.ativo && p.estoqueAtual > 0);
+  const opcoesProduto = disponiveis.map((p) => ({
+    value: p.id,
+    label: `${p.nome} · ${quantidadeTexto(p.estoqueAtual, p.tipoVenda)}`,
+    searchText: `${p.nome} ${p.codigoBarras ?? ''}`,
+  }));
   const produto = produtos.find((p) => p.id === productId);
   const lotesProduto = lotes.filter((l) => l.productId === productId && l.quantidadeAtual > 0);
   const agora = new Date();
@@ -75,6 +82,20 @@ export const TelaMovimentacoesEstoque: React.FC<TelaMovimentacoesEstoqueProps> =
   const lotesElegiveis = lotesProduto.filter((l) => motivo === 'VENCIMENTO'
     ? Boolean(l.validade && l.validade < hoje)
     : !l.validade || l.validade >= hoje);
+  const lotesFiltrados = lotesElegiveis.filter((l) => {
+    const termo = buscaLote.toLocaleLowerCase('pt-BR').trim();
+    const codigo = l.codigoLote.toLocaleLowerCase('pt-BR');
+    const validade = l.validade ?? '';
+    const validadeBR = validade ? validade.split('-').reverse().join('/') : '';
+    return (!termo || codigo.includes(termo) || validade.includes(termo) || validadeBR.includes(termo))
+      && (!validadeDe || Boolean(validade && validade >= validadeDe))
+      && (!validadeAte || Boolean(validade && validade <= validadeAte));
+  });
+  const opcoesLote = lotesFiltrados.map((l) => ({
+    value: l.id,
+    label: `${l.codigoLote} · saldo ${quantidadeTexto(l.quantidadeAtual, l.tipoVenda)} · validade ${l.validade ? l.validade.split('-').reverse().join('/') : 'não informada'}`,
+    searchText: `${l.codigoLote} ${l.validade ?? ''} ${l.validade ? l.validade.split('-').reverse().join('/') : ''}`,
+  }));
   const loteSelecionado = lotesProduto.find((l) => l.id === loteId);
   const exigeLote = Boolean(produto && (produto.tipoVenda === 'G' || lotesProduto.length > 0));
   const historicoFiltrado = historico.filter((m) =>
@@ -123,7 +144,9 @@ export const TelaMovimentacoesEstoque: React.FC<TelaMovimentacoesEstoqueProps> =
       setLoteId('');
       setConfirmando(false);
       setProductId('');
-      setBuscaProduto('');
+      setBuscaLote('');
+      setValidadeDe('');
+      setValidadeAte('');
     }
   }
 
@@ -139,11 +162,14 @@ export const TelaMovimentacoesEstoque: React.FC<TelaMovimentacoesEstoqueProps> =
         <div className="mt-4 grid gap-4 md:grid-cols-2">
           <label className="flex flex-col gap-1">
             <span className="font-semibold text-slate-800">Pesquisar produto</span>
-            <span className="relative"><Search className="absolute left-3 top-3 h-5 w-5 text-slate-500" /><input value={buscaProduto} onChange={(e) => setBuscaProduto(e.target.value)} placeholder="Digite o nome do produto" className="min-h-[48px] w-full rounded-xl border-2 border-slate-300 pl-10 pr-3 text-[17px]" /></span>
-            <select value={productId} onChange={(e) => alterarProduto(e.target.value)} data-testid="saida-produto" className="min-h-[48px] rounded-xl border-2 border-slate-300 bg-white px-3 text-[17px]">
-              <option value="">Selecione um produto</option>
-              {disponiveis.map((p) => <option key={p.id} value={p.id}>{p.nome} · {quantidadeTexto(p.estoqueAtual, p.tipoVenda)}</option>)}
-            </select>
+            <BuscaSelecionavel
+              value={productId}
+              options={opcoesProduto}
+              placeholder="Digite nome ou código de barras"
+              testId="saida-produto"
+              emptyMessage="Nenhum produto com estoque corresponde à pesquisa."
+              onChange={alterarProduto}
+            />
           </label>
           <label className="flex flex-col gap-1">
             <span className="font-semibold text-slate-800">Quantidade ({produto?.tipoVenda === 'G' ? 'gramas' : 'unidades'})</span>
@@ -163,13 +189,29 @@ export const TelaMovimentacoesEstoque: React.FC<TelaMovimentacoesEstoqueProps> =
               <option value="MANUAL">Manual — escolher o lote</option>
             </select>
           </label>
-          {exigeLote && modo === 'MANUAL' && <label className="flex flex-col gap-1 md:col-span-2">
+          {exigeLote && modo === 'MANUAL' && <div className="flex flex-col gap-2 md:col-span-2">
             <span className="font-semibold text-slate-800">Lote de origem</span>
-            <select value={loteId} onChange={(e) => { setLoteId(e.target.value); setConfirmando(false); }} className="min-h-[48px] rounded-xl border-2 border-slate-300 bg-white px-3 text-[17px]">
-              <option value="">Selecione o lote</option>
-              {lotesElegiveis.map((l) => <option key={l.id} value={l.id}>{l.codigoLote} · saldo {quantidadeTexto(l.quantidadeAtual, l.tipoVenda)} · validade {l.validade ? l.validade.split('-').reverse().join('/') : 'não informada'}</option>)}
-            </select>
-          </label>}
+            <BuscaSelecionavel
+              value={loteId}
+              options={opcoesLote}
+              placeholder="Pesquise pelo código do lote ou pela validade"
+              testId="saida-lote"
+              emptyMessage="Nenhum lote disponível corresponde aos filtros."
+              onChange={(id) => { setLoteId(id); setConfirmando(false); }}
+              onQueryChange={(query) => { setBuscaLote(query); setLoteId(''); setConfirmando(false); }}
+            />
+            <div className="grid gap-2 sm:grid-cols-2">
+              <label className="flex flex-col gap-1 text-sm font-medium text-slate-700">
+                Validade a partir de
+                <input type="date" value={validadeDe} max={validadeAte || undefined} onChange={(e) => { setValidadeDe(e.target.value); setLoteId(''); setConfirmando(false); }} data-testid="saida-lote-validade-de" className="min-h-[42px] rounded-lg border-2 border-slate-300 px-3" />
+              </label>
+              <label className="flex flex-col gap-1 text-sm font-medium text-slate-700">
+                Validade até
+                <input type="date" value={validadeAte} min={validadeDe || undefined} onChange={(e) => { setValidadeAte(e.target.value); setLoteId(''); setConfirmando(false); }} data-testid="saida-lote-validade-ate" className="min-h-[42px] rounded-lg border-2 border-slate-300 px-3" />
+              </label>
+            </div>
+            <p className="text-sm text-slate-600">{lotesFiltrados.length} lote(s) disponível(is). A busca considera código e validade; os filtros de data aceitam um período ou uma data exata.</p>
+          </div>}
           <label className="flex flex-col gap-1 md:col-span-2">
             <span className="font-semibold text-slate-800">Observação {motivo === 'OUTROS' ? '(obrigatória)' : '(opcional)'}</span>
             <textarea value={observacao} onChange={(e) => { setObservacao(e.target.value); setConfirmando(false); }} maxLength={500} rows={2} className="rounded-xl border-2 border-slate-300 p-3 text-[16px]" placeholder="Ex.: retirada para consumo na loja, embalagem danificada..." />

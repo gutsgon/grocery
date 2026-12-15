@@ -46,3 +46,17 @@ Permitir registrar retiradas de estoque sem editar o saldo diretamente, com moti
 - PagBank/Moderninha, balança/OCR, EasyGestor ou outras integrações externas.
 - Alterações no WhatsApp.
 - Baixas automáticas sem confirmação humana.
+
+## Complemento de UX — pesquisa e seleção assistida
+
+1. A pesquisa de produto deve ser um combobox funcional: filtrar por nome (sem distinção de acentos) e código de barras, exibir opções logo abaixo, permitir seleção por clique e navegação por setas + Enter. Digitar uma nova consulta limpa a seleção anterior para impedir que um produto diferente do texto pesquisado permaneça selecionado.
+2. A seleção manual do lote deve oferecer a mesma interação por teclado e mouse, com pesquisa por código completo/parcial e validade em formatos ISO (AAAA-MM-DD) e brasileiro (DD/MM/AAAA).
+3. A lista de lotes deve informar código, saldo disponível com unidade e validade. A busca e os filtros nunca podem ampliar o conjunto de lotes elegíveis definido pelas regras de vencimento desta spec.
+4. A seleção manual deve oferecer filtros de validade por data inicial e final, inclusivos. Preencher apenas uma das datas filtra a partir dela/até ela; preencher ambas define o intervalo. Datas inválidas ou intervalo invertido devem ser bloqueados pelo próprio controle.
+5. A confirmação e as validações no processo principal continuam sendo a autoridade final; a pesquisa no renderer é apenas uma ajuda de seleção e não altera regras de estoque.
+
+### Critérios de aceite complementares
+- E2E: pesquisar produto por nome sem acento e selecionar com Enter; pesquisar por código de barras e selecionar por clique.
+- E2E: pesquisar lote por código parcial/completo e pela validade em DD/MM/AAAA/AAAA-MM-DD.
+- E2E: filtrar lote por data exata e intervalo, verificar que os resultados fora do período não aparecem.
+- E2E: alternar o motivo entre vencimento e demais motivos e confirmar que a pesquisa nunca permite selecionar lote inelegível.

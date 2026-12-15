@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { iniciarApp, abrirJanelaGestao, type AppTeste } from './helpers/app';
+import { iniciarApp, abrirJanelaGestao, hojeMais, type AppTeste } from './helpers/app';
 
 test.describe('Spec 09 - stock outflows and history', () => {
   let app: AppTeste;
@@ -17,7 +17,10 @@ test.describe('Spec 09 - stock outflows and history', () => {
   test('registers internal consumption by FEFO and displays it in history', async () => {
     const gestao = await abrirJanelaGestao(app.app, app.page, 'movimentos');
     await expect(gestao.getByTestId('saida-produto')).toBeVisible();
-    await gestao.selectOption('[data-testid="saida-produto"]', 'prd-cha-verde');
+    await gestao.getByTestId('saida-produto').fill('cha');
+    await expect(gestao.locator('#saida-produto-opcoes [role="option"]')).toHaveCount(1);
+    await gestao.getByTestId('saida-produto').press('Enter');
+    await expect(gestao.getByTestId('saida-produto')).toHaveValue(/Ch/);
     await gestao.fill('[data-testid="saida-quantidade"]', '2');
     await gestao.click('[data-testid="saida-revisar"]');
     await expect(gestao.getByTestId('saida-confirmacao')).toContainText('2 un');
@@ -43,21 +46,32 @@ test.describe('Spec 09 - stock outflows and history', () => {
     expect(auditoria.ator).toBe('Dono');
   });
 
-  test('allows choosing a specific batch for an avaria', async () => {
+  test('allows choosing an expired batch for a vencimento outflow', async () => {
+    app.executar("UPDATE product_batches SET validade = ? WHERE product_id = 'prd-cha-verde' AND codigo_lote = 'LT-2026-001'", hojeMais(-1));
     const gestao = await abrirJanelaGestao(app.app, app.page, 'movimentos');
-    await gestao.selectOption('[data-testid="saida-produto"]', 'prd-cha-verde');
+    await gestao.getByTestId('saida-produto').fill('cha');
+    await gestao.locator('#saida-produto-opcoes [role="option"]').click();
+    await expect(gestao.getByTestId('saida-produto')).toHaveValue(/Ch/);
     await gestao.fill('[data-testid="saida-quantidade"]', '1');
-    await gestao.locator('select').nth(1).selectOption('AVARIA');
-    await gestao.locator('select').nth(2).selectOption('MANUAL');
+    await gestao.locator('select').nth(0).selectOption('VENCIMENTO');
+    await gestao.locator('select').nth(1).selectOption('MANUAL');
 
-    const lote = app.consultar<{ id: string }>(
-      "SELECT id FROM product_batches WHERE product_id = 'prd-cha-verde' AND codigo_lote = 'LT-2026-001'"
-    );
-    await gestao.locator('select').nth(3).selectOption(lote.id);
+    const validadeBR = hojeMais(-1).split('-').reverse().join('/');
+    await gestao.getByTestId('saida-lote').fill(validadeBR);
+    await expect(gestao.locator('#saida-lote-opcoes [role="option"]')).toHaveCount(1);
+    await gestao.getByTestId('saida-lote').fill('LT-2026-001');
+    await expect(gestao.locator('#saida-lote-opcoes [role="option"]')).toHaveCount(1);
+    await gestao.getByTestId('saida-lote-validade-de').fill(hojeMais(-1));
+    await gestao.getByTestId('saida-lote-validade-ate').fill(hojeMais(-1));
+    await expect(gestao.locator('#saida-lote-opcoes [role="option"]')).toHaveCount(1);
+    await gestao.getByTestId('saida-lote-validade-de').fill('');
+    await gestao.getByTestId('saida-lote-validade-ate').fill('');
+    await gestao.getByTestId('saida-lote').press('Enter');
+    await expect(gestao.getByTestId('saida-lote')).toHaveValue(/LT-2026-001/);
     await gestao.click('[data-testid="saida-revisar"]');
     await gestao.click('[data-testid="saida-confirmar"]');
 
-    await expect(gestao.getByTestId('estoque-movimento').first()).toContainText('Avaria');
+    await expect(gestao.getByTestId('estoque-movimento').first()).toContainText('Produto vencido');
     const saldoLote = app.consultar<{ quantidade_atual: number }>(
       "SELECT quantidade_atual FROM product_batches WHERE product_id = 'prd-cha-verde' AND codigo_lote = 'LT-2026-001'"
     );
