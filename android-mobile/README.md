@@ -1,6 +1,6 @@
 # Empório Mobile Reader (Android)
 
-Aplicativo Android nativo para capturar etiquetas da balança e encaminhar o EAN-13 e o texto OCR ao Empório PDV pela rede local.
+Aplicativo Android nativo para capturar etiquetas da balança e encaminhar o código de barras reconhecido (EAN-13, UPC-A ou Code 128 numérico de 12 dígitos) e o texto OCR ao Empório PDV pela rede local.
 
 ## Requisitos
 
