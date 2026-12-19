@@ -312,6 +312,20 @@ export function getProductByBarcode(codigoBarras: string): Product | undefined {
   return getProductsByBarcode(codigoBarras)[0];
 }
 
+/** Resolve PLU somente para produto ativo vendido por peso. */
+export function getActiveProductByPlu(plu: string): Product | undefined {
+  if (!/^\d{1,20}$/.test(plu)) return undefined;
+  const row = getDb().prepare(
+    `SELECT p.*, c.nome AS categoria_nome, b.nome AS marca_nome
+     FROM products p
+     LEFT JOIN categories c ON c.id = p.categoria_id
+     LEFT JOIN brands b ON b.id = p.marca_id
+     WHERE p.plu = ? AND p.ativo = 1 AND p.tipo_venda = 'G'
+     LIMIT 1`
+  ).get(plu) as DbRow | undefined;
+  return row ? mapProduct(row) : undefined;
+}
+
 export interface SaveProductInput {
   id?: string;
   nome: string;

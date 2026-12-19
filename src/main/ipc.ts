@@ -83,6 +83,7 @@ import {
 import { construirLinkWhatsApp, tipoProviderWhatsApp } from './whatsapp';
 import { estaOnline, iniciarWorkerOutbox, processarOutboxAgora } from './workers/outbox-worker';
 import { criarBackup } from './db/backup';
+import { startMobileBridge, stopMobileBridge, getMobileBridgeStatus, resolveMobileScan } from './mobile/mobile-bridge';
 import { notificarDataChanged, type EntidadeAlterada } from './events';
 import { ok, fail } from '../lib/result';
 import type { Result } from '../lib/result';
@@ -220,6 +221,16 @@ function booleanoObrigatorioLocal(obj: Objeto, chave: string): boolean {
 
 export function registerIpcHandlers(): void {
   const handlers: Record<string, HandlerFn> = {
+    // ── Leitor móvel (LAN; credenciais temporárias mantidas apenas em memória) ──
+    'pdv:mobile:iniciar': async () => ok(await startMobileBridge()),
+    'pdv:mobile:parar': async () => ok(await stopMobileBridge()),
+    'pdv:mobile:status': () => ok(getMobileBridgeStatus()),
+    'pdv:mobile:resolver': (payload: unknown) => {
+      const obj = exigirObjeto(payload, 'mobileScanResolver');
+      const resolved = resolveMobileScan(textoObrigatorio(obj, 'scanId', { max: 36 }));
+      return resolved ? ok(undefined) : fail('NAO_ENCONTRADO', 'Leitura móvel pendente não encontrada.');
+    },
+
     // ── PDV ──
     'pdv:buscarProduto': (payload: unknown) => {
       const obj = exigirObjeto(payload ?? {}, 'busca');
@@ -795,6 +806,10 @@ export function registerIpcHandlers(): void {
 
 /** Canais registrados (usado por testes e documentação). */
 export const IPC_CHANNELS: readonly string[] = [
+  'pdv:mobile:iniciar',
+  'pdv:mobile:parar',
+  'pdv:mobile:status',
+  'pdv:mobile:resolver',
   'pdv:buscarProduto',
   'pdv:produtosAtivos',
   'pdv:confirmarVenda',

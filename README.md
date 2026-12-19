@@ -48,6 +48,8 @@ electron/
 
 ## Roadmap (specs)
 
+- `specs/11-app-mobile-leitor-plu.md` — leitor Android de etiquetas por PLU + OCR (em desenvolvimento)
+- `android-mobile/README.md` — build, pareamento e uso do aplicativo Android
 - `specs/01-poda-ptbr-e-duas-janelas.md` — ✅ concluída (esta entrega)
 - `specs/02-sqlite-transacoes-e-idempotencia.md` — SQLite real, transações, idempotência
 - `specs/03-pdv-granel-alterar-cancelar-e-lotes.md` — PDV, gramas/UN, alterar/estornar

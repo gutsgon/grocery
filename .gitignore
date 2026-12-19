@@ -2,6 +2,11 @@ node_modules/
 dist/
 dist-electron/
 release/
+android-mobile/.gradle/
+android-mobile/.kotlin/
+android-mobile/local.properties
+android-mobile/**/build/
+android-mobile/.idea/
 test-results/
 playwright-report/
 *.log

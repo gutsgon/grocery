@@ -43,6 +43,10 @@ export const IPC_PDV = {
   proximasMovimentacoes: 'pdv:proximasMovimentacoes',
   sessoesCaixa: 'pdv:sessoesCaixa',
   lotesProduto: 'pdv:lotes:produto',
+  mobileBridgeIniciar: 'pdv:mobile:iniciar',
+  mobileBridgeParar: 'pdv:mobile:parar',
+  mobileBridgeStatus: 'pdv:mobile:status',
+  mobileScanResolver: 'pdv:mobile:resolver',
 } as const;
 
 /* ── Canais da Gestão ─────────────────────────────────────────── */
@@ -180,6 +184,29 @@ export interface SalvarConfigReq {
 }
 
 /* ── Requests por canal ───────────────────────────────────────── */
+
+export interface PDVMobileBridgeStatus {
+  running: boolean;
+  port?: number;
+  addresses: string[];
+  pairingCode?: string;
+  pairingExpiresAt?: string;
+  paired: boolean;
+  tokenExpiresAt?: string;
+}
+
+export interface PDVMobileScanPreview {
+  scanId: string;
+  plu: string;
+  weightGrams: number;
+  product: {
+    id: string;
+    nome: string;
+    plu: string;
+    precoVendaCentavos: number;
+    estoqueAtual: number;
+  };
+}
 
 export interface PDVBuscarProdutoReq {
   q: string;
@@ -463,6 +490,10 @@ export interface GestaoWhatsappSalvarReq {
 /* ── Respostas por canal ──────────────────────────────────────── */
 
 export type IPCHandlers = {
+  [IPC_PDV.mobileBridgeIniciar]: () => Promise<Result<PDVMobileBridgeStatus>>;
+  [IPC_PDV.mobileBridgeParar]: () => Promise<Result<PDVMobileBridgeStatus>>;
+  [IPC_PDV.mobileBridgeStatus]: () => Promise<Result<PDVMobileBridgeStatus>>;
+  [IPC_PDV.mobileScanResolver]: (req: { scanId: string }) => Promise<Result<void>>;
   [IPC_PDV.buscarProduto]: (req: PDVBuscarProdutoReq) => Promise<Result<Product[]>>;
   [IPC_PDV.produtosAtivos]: () => Promise<Result<Product[]>>;
   [IPC_PDV.confirmarVenda]: (req: PDVConfirmarVendaReq) => Promise<Result<Sale>>;

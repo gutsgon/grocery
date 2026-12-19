@@ -11,6 +11,7 @@ import { openDb, closeDb } from './db/db';
 import { initDb } from './db/init';
 import { backupAutomatico } from './db/backup';
 import { registerIpcHandlers } from './ipc';
+import { mobileBridgeEvents, stopMobileBridge, type MobileScanPreview } from './mobile/mobile-bridge';
 
 const WINDOWS = {
   pdv: { title: 'Empório — Caixa', width: 1366, height: 900 },
@@ -23,6 +24,13 @@ const windows: Record<string, BrowserWindow | null> = {
   pdv: null,
   gestao: null,
 };
+
+mobileBridgeEvents.on('scan', (preview: MobileScanPreview) => {
+  const pdv = windows.pdv;
+  if (pdv && !pdv.isDestroyed()) {
+    pdv.webContents.send('event:mobile-scan', preview);
+  }
+});
 
 // Single instance lock
 const gotTheLock = app.requestSingleInstanceLock();
@@ -80,6 +88,8 @@ function createWindow(type: WindowType = 'pdv', rota = ''): BrowserWindow {
 if (!gotTheLock) {
   app.quit();
 } else {
+  let finalizandoAplicativo = false;
+
   app.on('second-instance', () => {
     const pdv = windows.pdv;
     if (pdv) {
@@ -108,14 +118,17 @@ if (!gotTheLock) {
   });
 
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') {
-      closeDb();
-      app.quit();
-    }
+    if (process.platform !== 'darwin') app.quit();
   });
 
-  app.on('before-quit', () => {
-    closeDb();
+  app.on('before-quit', (event) => {
+    if (finalizandoAplicativo) return;
+    event.preventDefault();
+    finalizandoAplicativo = true;
+    void stopMobileBridge().finally(() => {
+      closeDb();
+      app.quit();
+    });
   });
 }
 
