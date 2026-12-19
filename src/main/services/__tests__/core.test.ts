@@ -31,7 +31,7 @@ import { openDb, closeDb, getDb } from '../../db/db';
 import { initDb, getNomeLojaPadrao } from '../../db/init';
 import {
   listProducts, saveProduct as saveProductReal, createCategory, desativarProduct, getProductById,
-  getProductByBarcode, listBatchesForProduct, createBatch,
+  getProductByBarcode, getProductsByBarcode, createBrand, listBatchesForProduct, createBatch,
   entradaEstoque, entradaEstoqueMultipla, getStockMovements,
 } from '../products';
 import {
@@ -185,12 +185,12 @@ describe('Migração do banco', () => {
     }
   });
 
-  it('cria todas as tabelas e define user_version = 3', () => {
+  it('cria todas as tabelas e define user_version = 4', () => {
     const db = openTestDb();
     initDb();
 
     const version = db.pragma('user_version', { simple: true }) as number;
-    expect(version).toBe(3);
+    expect(version).toBe(4);
 
     const tabelas = db
       .prepare("SELECT name FROM sqlite_master WHERE type='table'")
@@ -201,7 +201,7 @@ describe('Migração do banco', () => {
       'stock_movements', 'cash_sessions', 'sales', 'sale_items',
       'sale_returns', 'cash_movements', 'finance_entries',
       'whatsapp_outbox', 'counters', 'audit_log',
-      'idempotency_keys', 'sale_item_batches', 'alert_resolutions',
+      'idempotency_keys', 'sale_item_batches', 'alert_resolutions', 'brands',
     ]) {
       expect(nomes).toContain(t);
     }
@@ -217,7 +217,7 @@ describe('Migração do banco', () => {
     initDb();
     initDb();
     const version = db.pragma('user_version', { simple: true }) as number;
-    expect(version).toBe(3);
+    expect(version).toBe(4);
     closeDb();
   });
 });
@@ -315,17 +315,33 @@ describe('Produtos', () => {
     expect(p!.ativo).toBe(false);
   });
 
-  it('conflito de código de barras duplicado', () => {
-    saveProduct(
-      { nome: 'A', codigoBarras: '111', tipoVenda: 'UN', precoVendaCentavos: 1000, ativo: true },
-      'op'
-    );
-    const r2 = saveProduct(
-      { nome: 'B', codigoBarras: '111', tipoVenda: 'UN', precoVendaCentavos: 2000, ativo: true },
-      'op'
-    );
-    expect(r2.ok).toBe(false);
-    expect((r2 as any).error.code).toBe('CONFLITO');
+  it('permite barcode repetido na mesma marca e bloqueia compartilhamento entre marcas', () => {
+    const marcaA = createBrand('Marca A');
+    const marcaB = createBrand('Marca B');
+    expect(marcaA.ok).toBe(true);
+    expect(marcaB.ok).toBe(true);
+    if (!marcaA.ok || !marcaB.ok) return;
+
+    const primeiro = saveProduct({ nome: 'Produto A 250g', codigoBarras: '111', marcaId: marcaA.data.id, tipoVenda: 'UN', precoVendaCentavos: 1000 }, 'op');
+    const segundo = saveProduct({ nome: 'Produto A 500g', codigoBarras: '111', marcaId: marcaA.data.id, tipoVenda: 'UN', precoVendaCentavos: 2000 }, 'op');
+    expect(primeiro.ok).toBe(true);
+    expect(segundo.ok).toBe(true);
+    expect(getProductsByBarcode('111')).toHaveLength(2);
+
+    const conflito = saveProduct({ nome: 'Produto Marca B', codigoBarras: '111', marcaId: marcaB.data.id, tipoVenda: 'UN', precoVendaCentavos: 3000 }, 'op');
+    expect(conflito.ok).toBe(false);
+    if (!conflito.ok) expect(conflito.error.code).toBe('CONFLITO');
+  });
+
+  it('PLU é exclusivo e só pode ser usado em produto a granel', () => {
+    const granel = saveProduct({ nome: 'Castanha a granel', codigoBarras: 'PLU-1', plu: '1234', tipoVenda: 'G', precoVendaCentavos: 5000 }, 'op');
+    expect(granel.ok).toBe(true);
+    const duplicado = saveProduct({ nome: 'Amendoim a granel', codigoBarras: 'PLU-2', plu: '1234', tipoVenda: 'G', precoVendaCentavos: 3000 }, 'op');
+    expect(duplicado.ok).toBe(false);
+    if (!duplicado.ok) expect(duplicado.error.code).toBe('CONFLITO');
+    const unidade = saveProduct({ nome: 'Produto UN com PLU', codigoBarras: 'PLU-3', plu: '9999', tipoVenda: 'UN', precoVendaCentavos: 1000 }, 'op');
+    expect(unidade.ok).toBe(false);
+    if (!unidade.ok) expect(unidade.error.code).toBe('VALIDACAO');
   });
 
   it('entrada de estoque com lote', () => {

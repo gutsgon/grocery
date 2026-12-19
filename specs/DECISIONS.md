@@ -352,3 +352,22 @@
 ### D-041 — Terminal de pagamento depende do modelo e adquirente
 - **Decisão:** nenhuma integração será implementada por suposição. Antes, identificar marca/adquirente, modelo e modalidade do terminal; integrar somente por SDK/API oficial e confirmar venda apenas após aprovação.
 - **Motivo:** fluxo de POS Android, SmartPOS e TEF/pinpad de PC são diferentes e incompatíveis entre si sem integração específica.
+
+
+## 2026-12-19 — Spec 10 (Marcas, PLU e identificação de produtos)
+
+### D-042 — Barcode compartilhado só dentro da mesma marca
+- **Decisão:** um código de barras pode estar associado a vários produtos da mesma marca (ou todos sem marca), mas não pode ser compartilhado entre marcas diferentes. A regra é garantida por triggers SQLite, não apenas pela UI.
+- **Motivo:** permitir variantes/pesos identificados pela mesma etiqueta sem misturar catálogos de marcas distintas.
+
+### D-043 — PLU opcional e exclusivo para produtos G
+- **Decisão:** PLU é opcional nesta etapa, aceita somente dígitos até 20 caracteres, é único quando informado e só pode pertencer a produto vendido por peso (`G`).
+- **Motivo:** preparar o cadastro para a leitura pelo futuro aplicativo móvel sem exigir que todo item a granel já tenha PLU cadastrado.
+
+### D-044 — Escolha explícita no PDV para barcode com múltiplos resultados
+- **Decisão:** lookup exato de barcode retorna todas as correspondências ativas. Um resultado é adicionado normalmente; múltiplos resultados abrem seletor com nome, marca, unidade e preço. Cancelar não altera o carrinho.
+- **Motivo:** impedir que a leitura selecione automaticamente variante/gramatura incorreta.
+
+### D-045 — Migration v4 reconstrói products com foreign keys temporariamente desligadas
+- **Decisão:** a v4 reconstrói a tabela `products` para remover o UNIQUE global legado de `codigo_barras`, mantendo todas as colunas e IDs existentes. O executor desliga `foreign_keys` fora da transação, aplica a migration, reativa a verificação e executa `foreign_key_check` antes de continuar.
+- **Motivo:** SQLite não permite remover diretamente a restrição UNIQUE inline já aplicada; a reconstrução permite manter os mesmos IDs referenciados por lotes, vendas e movimentos, sem editar migrations anteriores.

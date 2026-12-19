@@ -111,6 +111,7 @@ export const AppPDV: React.FC = () => {
   const [sugestoes, setSugestoes] = React.useState<Product[]>([]);
   /** Termo para o qual as sugestões atuais foram carregadas (freshness). */
   const [termoSugestoes, setTermoSugestoes] = React.useState('');
+  const [produtosBarcodePendentes, setProdutosBarcodePendentes] = React.useState<Product[]>([]);
 
   const refBusca = React.useRef<HTMLInputElement | null>(null);
 
@@ -307,7 +308,8 @@ export const AppPDV: React.FC = () => {
     const timer = window.setTimeout(() => {
       void ipcPdv.buscarProduto({ q: termo, limite: 8 }).then((resultado) => {
         if (!resultado.ok) return;
-        setSugestoes(resultado.data.slice(0, 8));
+        const barcodeExato = resultado.data.some((produto) => produto.codigoBarras === termo);
+        setSugestoes(barcodeExato ? [] : resultado.data.slice(0, 8));
         setTermoSugestoes(termo);
       });
     }, 120);
@@ -329,12 +331,17 @@ export const AppPDV: React.FC = () => {
     }
 
     const encontrados = resultado.data;
-    const exato = encontrados.find(
-      (produto) => produto.codigoBarras && produto.codigoBarras === limpo
-    );
+    const exatos = encontrados.filter((produto) => produto.codigoBarras === limpo);
 
-    if (exato) {
-      adicionarProduto(exato);
+    if (exatos.length === 1) {
+      adicionarProduto(exatos[0]);
+      setBusca('');
+      setSugestoes([]);
+      setTermoSugestoes('');
+      return;
+    }
+    if (exatos.length > 1) {
+      setProdutosBarcodePendentes(exatos);
       setBusca('');
       setSugestoes([]);
       setTermoSugestoes('');
@@ -660,6 +667,24 @@ export const AppPDV: React.FC = () => {
             mensagem={avisoAlertas}
             onFechar={() => setAvisoAlertas(null)}
           />
+        </div>
+      )}
+
+      {produtosBarcodePendentes.length > 1 && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4" role="presentation">
+          <section role="dialog" aria-modal="true" aria-labelledby="barcode-escolha-titulo" className="w-full max-w-xl rounded-2xl bg-white p-6 shadow-2xl">
+            <h2 id="barcode-escolha-titulo" className="text-xl font-bold text-slate-900">Escolha o produto</h2>
+            <p className="mt-1 text-sm text-slate-600">Este código está associado a mais de um produto da mesma marca. Selecione a variante correta.</p>
+            <div className="mt-4 flex flex-col gap-2">
+              {produtosBarcodePendentes.map((produto) => (
+                <button key={produto.id} type="button" onClick={() => { setProdutosBarcodePendentes([]); adicionarProduto(produto); }} className="flex min-h-[64px] items-center justify-between gap-4 rounded-xl border-2 border-slate-200 px-4 py-3 text-left hover:border-emerald-600 hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-300">
+                  <span className="min-w-0"><span className="block font-semibold text-slate-900">{produto.nome}</span><span className="block text-sm text-slate-500">{produto.marcaNome || 'Sem marca'} · {produto.tipoVenda === 'G' ? 'Granel (preço/kg)' : 'Unidade'}</span></span>
+                  <span className="shrink-0 font-bold tabular-nums text-slate-900">{(produto.precoVendaCentavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}{produto.tipoVenda === 'G' ? '/kg' : ''}</span>
+                </button>
+              ))}
+            </div>
+            <div className="mt-5 flex justify-end"><button type="button" onClick={() => setProdutosBarcodePendentes([])} className="min-h-[44px] rounded-lg border-2 border-slate-300 px-5 font-semibold text-slate-700">Cancelar</button></div>
+          </section>
         </div>
       )}
 

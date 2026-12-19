@@ -108,6 +108,7 @@ export const AppGestao: React.FC = () => {
   /** Lista SEM filtros — usada pela tela de entrada de estoque. */
   const [todosProdutos, setTodosProdutos] = React.useState<Product[]>([]);
   const [categorias, setCategorias] = React.useState<GestaoCategoria[]>([]);
+  const [marcas, setMarcas] = React.useState<GestaoCategoria[]>([]);
   const [busca, setBusca] = React.useState('');
   const [filtroCategoria, setFiltroCategoria] = React.useState('');
   const [filtroAtivo, setFiltroAtivo] = React.useState<'' | 'true' | 'false'>('');
@@ -192,6 +193,7 @@ export const AppGestao: React.FC = () => {
 
   React.useEffect(() => {
     void carregarCatalogo();
+    void ipcCatalogo.marcas().then((resultado) => { if (resultado.ok) setMarcas(resultado.data); });
   }, [carregarCatalogo]);
 
   React.useEffect(() => {
@@ -332,6 +334,14 @@ export const AppGestao: React.FC = () => {
     return resultado.data;
   }
 
+  async function criarMarca(nome: string): Promise<GestaoCategoria> {
+    const resultado = await ipcCatalogo.criarMarca(nome);
+    if (!resultado.ok) throw new Error(mensagemErro(resultado.error));
+    const marca = resultado.data;
+    setMarcas((atuais) => [...atuais.filter((m) => m.id !== marca.id), marca].sort((a, b) => a.nome.localeCompare(b.nome)));
+    return marca;
+  }
+
   async function salvarProduto(dados: DadosProduto) {
     setOcupado(true);
     setErroCatalogo('');
@@ -342,6 +352,8 @@ export const AppGestao: React.FC = () => {
           id: dados.id,
           nome: dados.nome,
           codigoBarras: dados.codigoBarras,
+          marcaId: dados.marcaId,
+          plu: dados.plu,
           categoriaId: dados.categoriaId,
           tipoVenda: dados.tipoVenda,
           precoVendaCentavos: dados.precoCentavos,
@@ -843,7 +855,9 @@ export const AppGestao: React.FC = () => {
         aberto={modalProduto}
         produto={produtoEmEdicao}
         categorias={categorias}
+        marcas={marcas}
         aoCriarCategoria={criarCategoria}
+        aoCriarMarca={criarMarca}
         ocupado={ocupado}
         erroServidor={erroCatalogo || undefined}
         aoFechar={() => {

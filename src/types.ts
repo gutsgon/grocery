@@ -35,6 +35,9 @@ export interface Product {
   categoriaId?: string;
   categoriaNome?: string;
   codigoBarras?: string; // EAN ou interno; NULL permitido (granel sem código)
+  marcaId?: string;
+  marcaNome?: string;
+  plu?: string;
   tipoVenda: TipoVenda; // 'UN' unidade, 'G' gramas
   precoVendaCentavos: number; // UN: preço por unidade. G: preço por kg.
   custoCentavos: number;

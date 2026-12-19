@@ -52,6 +52,8 @@ export const IPC_GESTAO = {
   produtosBuscar: 'gestao:produtos:buscar',
   categoriasListar: 'gestao:categorias:listar',
   categoriasCriar: 'gestao:categorias:criar',
+  marcasListar: 'gestao:marcas:listar',
+  marcasCriar: 'gestao:marcas:criar',
   produtosSalvar: 'gestao:produtos:salvar',
   produtosDesativar: 'gestao:produtos:desativar',
   produtosDetalhe: 'gestao:produtos:detalhe',
@@ -155,6 +157,8 @@ export interface SalvarProdutoReq {
   nome: string;
   categoriaId?: string;
   codigoBarras?: string;
+  marcaId?: string;
+  plu?: string;
   tipoVenda: TipoVenda;
   precoVendaCentavos: number;
   custoCentavos?: number;
@@ -347,6 +351,11 @@ export interface GestaoCategoria {
   nome: string;
 }
 
+export interface GestaoMarca {
+  id: string;
+  nome: string;
+}
+
 /** Lote com o nome do produto (para a tela "Lotes & Validade"). */
 export interface GestaoLoteListado {
   id: string;
@@ -484,6 +493,8 @@ export type IPCHandlers = {
   [IPC_GESTAO.produtosBuscar]: (req?: GestaoProdutosFiltro) => Promise<Result<Product[]>>;
   [IPC_GESTAO.categoriasListar]: () => Promise<Result<GestaoCategoria[]>>;
   [IPC_GESTAO.categoriasCriar]: (req: { nome: string }) => Promise<Result<GestaoCategoria>>;
+  [IPC_GESTAO.marcasListar]: () => Promise<Result<GestaoMarca[]>>;
+  [IPC_GESTAO.marcasCriar]: (req: { nome: string }) => Promise<Result<GestaoMarca>>;
   [IPC_GESTAO.produtosSalvar]: (req: { product: SalvarProdutoReq; ator: string }) => Promise<
     Result<Product>
   >;

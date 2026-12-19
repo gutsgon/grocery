@@ -256,6 +256,74 @@ CREATE TABLE IF NOT EXISTS alert_resolutions (
 PRAGMA user_version = 3;
     `,
   },
+  {
+    // v4 — marcas, PLU e regras de identificação; migration aditiva.
+    version: 4,
+    sql: `
+CREATE TABLE IF NOT EXISTS brands (
+  id TEXT PRIMARY KEY,
+  nome TEXT NOT NULL,
+  nome_normalizado TEXT NOT NULL UNIQUE,
+  ativo INTEGER NOT NULL DEFAULT 1
+);
+
+-- Reconstrói products para remover o UNIQUE global antigo de codigo_barras.
+CREATE TABLE products_v4 (
+  id TEXT PRIMARY KEY,
+  nome TEXT NOT NULL,
+  categoria_id TEXT REFERENCES categories(id) ON DELETE SET NULL,
+  codigo_barras TEXT,
+  tipo_venda TEXT NOT NULL CHECK (tipo_venda IN ('UN','G')),
+  preco_venda_centavos INTEGER NOT NULL CHECK (preco_venda_centavos >= 0),
+  custo_centavos INTEGER NOT NULL DEFAULT 0 CHECK (custo_centavos >= 0),
+  estoque_atual INTEGER NOT NULL DEFAULT 0 CHECK (estoque_atual >= 0),
+  estoque_minimo INTEGER,
+  alerta_validade_dias INTEGER CHECK (alerta_validade_dias IS NULL OR alerta_validade_dias >= 0),
+  ativo INTEGER NOT NULL DEFAULT 1,
+  criado_em TEXT NOT NULL,
+  atualizado_em TEXT NOT NULL,
+  marca_id TEXT REFERENCES brands(id) ON DELETE RESTRICT,
+  plu TEXT
+);
+INSERT INTO products_v4 (
+  id, nome, categoria_id, codigo_barras, tipo_venda, preco_venda_centavos,
+  custo_centavos, estoque_atual, estoque_minimo, alerta_validade_dias,
+  ativo, criado_em, atualizado_em, marca_id, plu
+)
+SELECT id, nome, categoria_id, codigo_barras, tipo_venda, preco_venda_centavos,
+  custo_centavos, estoque_atual, estoque_minimo, alerta_validade_dias,
+  ativo, criado_em, atualizado_em, NULL, NULL
+FROM products;
+DROP TABLE products;
+ALTER TABLE products_v4 RENAME TO products;
+CREATE INDEX IF NOT EXISTS idx_products_codigo_barras ON products(codigo_barras);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_products_plu_unique
+  ON products(plu) WHERE plu IS NOT NULL AND trim(plu) <> '';
+CREATE TRIGGER IF NOT EXISTS trg_products_barcode_brand_insert
+BEFORE INSERT ON products
+WHEN NEW.codigo_barras IS NOT NULL AND EXISTS (
+  SELECT 1 FROM products p WHERE p.codigo_barras = NEW.codigo_barras
+    AND p.marca_id IS NOT NEW.marca_id
+)
+BEGIN SELECT RAISE(ABORT, 'BARCODE_BRAND_CONFLICT'); END;
+CREATE TRIGGER IF NOT EXISTS trg_products_barcode_brand_update
+BEFORE UPDATE OF codigo_barras, marca_id ON products
+WHEN NEW.codigo_barras IS NOT NULL AND EXISTS (
+  SELECT 1 FROM products p WHERE p.codigo_barras = NEW.codigo_barras
+    AND p.id <> NEW.id AND p.marca_id IS NOT NEW.marca_id
+)
+BEGIN SELECT RAISE(ABORT, 'BARCODE_BRAND_CONFLICT'); END;
+CREATE TRIGGER IF NOT EXISTS trg_products_plu_insert
+BEFORE INSERT ON products
+WHEN NEW.plu IS NOT NULL AND trim(NEW.plu) <> '' AND NEW.tipo_venda <> 'G'
+BEGIN SELECT RAISE(ABORT, 'PLU_REQUIRES_BULK'); END;
+CREATE TRIGGER IF NOT EXISTS trg_products_plu_update
+BEFORE UPDATE OF plu, tipo_venda ON products
+WHEN NEW.plu IS NOT NULL AND trim(NEW.plu) <> '' AND NEW.tipo_venda <> 'G'
+BEGIN SELECT RAISE(ABORT, 'PLU_REQUIRES_BULK'); END;
+PRAGMA user_version = 4;
+    `,
+  },
 ];
 
 export const CURRENT_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

@@ -31,6 +31,9 @@ function mapProduct(row: DbRow): Product {
     categoriaId: row.categoria_id ? String(row.categoria_id) : undefined,
     categoriaNome: row.categoria_nome ? String(row.categoria_nome) : undefined,
     codigoBarras: row.codigo_barras ? String(row.codigo_barras) : undefined,
+    marcaId: row.marca_id ? String(row.marca_id) : undefined,
+    marcaNome: row.marca_nome ? String(row.marca_nome) : undefined,
+    plu: row.plu ? String(row.plu) : undefined,
     tipoVenda: row.tipo_venda === 'G' ? 'G' : 'UN',
     precoVendaCentavos: Number(row.preco_venda_centavos),
     custoCentavos: Number(row.custo_centavos),
@@ -134,9 +137,10 @@ const SQL_BUSCA_NORMALIZADA = `lower(${ACENTOS.reduce(
 export function listProducts(filter: ListProductsFilter = {}): Product[] {
   const db = getDb();
   let sql = `
-    SELECT p.*, c.nome AS categoria_nome
+    SELECT p.*, c.nome AS categoria_nome, b.nome AS marca_nome
     FROM products p
     LEFT JOIN categories c ON c.id = p.categoria_id
+    LEFT JOIN brands b ON b.id = p.marca_id
     WHERE 1=1
   `;
   const params: unknown[] = [];
@@ -177,6 +181,32 @@ export function listProducts(filter: ListProductsFilter = {}): Product[] {
 
   const rows = db.prepare(sql).all(params) as DbRow[];
   return rows.map(mapProduct);
+}
+
+/** Lista marcas ativas do catálogo. */
+export function listBrands(): Array<{ id: string; nome: string }> {
+  const rows = getDb().prepare('SELECT id, nome FROM brands WHERE ativo = 1 ORDER BY nome').all() as DbRow[];
+  return rows.map((row) => ({ id: String(row.id), nome: String(row.nome) }));
+}
+
+/** Cria marca com nome único, ignorando caixa e acentos. */
+export function createBrand(nome: string): Result<{ id: string; nome: string }> {
+  const normalizado = nome.trim().replace(/\s+/g, ' ');
+  if (!normalizado) return fail('VALIDACAO', 'Nome da marca é obrigatório');
+  if (normalizado.length > 100) return fail('VALIDACAO', 'Marca deve ter até 100 caracteres');
+  const chave = normalizado.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  try {
+    return withTransaction(getDb(), (d) => {
+      if (d.prepare('SELECT id FROM brands WHERE nome_normalizado = ?').get(chave)) {
+        return fail('CONFLITO', 'Esta marca já está cadastrada');
+      }
+      const id = crypto.randomUUID();
+      d.prepare('INSERT INTO brands (id, nome, nome_normalizado, ativo) VALUES (?, ?, ?, 1)').run(id, normalizado, chave);
+      return ok({ id, nome: normalizado });
+    });
+  } catch (error) {
+    return fail('DB', error instanceof Error ? error.message : 'Erro ao criar marca');
+  }
 }
 
 /** Categorias ativas do catálogo (para o filtro da tela). */
@@ -254,9 +284,10 @@ export function getProductById(id: string): Product | undefined {
   const db = getDb();
   const row = db
     .prepare(
-      `SELECT p.*, c.nome AS categoria_nome
+      `SELECT p.*, c.nome AS categoria_nome, b.nome AS marca_nome
        FROM products p
        LEFT JOIN categories c ON c.id = p.categoria_id
+       LEFT JOIN brands b ON b.id = p.marca_id
        WHERE p.id = ?`
     )
     .get(id) as DbRow | undefined;
@@ -264,18 +295,21 @@ export function getProductById(id: string): Product | undefined {
   return mapProduct(row);
 }
 
-export function getProductByBarcode(codigoBarras: string): Product | undefined {
+export function getProductsByBarcode(codigoBarras: string): Product[] {
   const db = getDb();
-  const row = db
-    .prepare(
-      `SELECT p.*, c.nome AS categoria_nome
-       FROM products p
-       LEFT JOIN categories c ON c.id = p.categoria_id
-       WHERE p.codigo_barras = ? AND p.ativo = 1`
-    )
-    .get(codigoBarras) as DbRow | undefined;
-  if (!row) return undefined;
-  return mapProduct(row);
+  const rows = db.prepare(
+    `SELECT p.*, c.nome AS categoria_nome, b.nome AS marca_nome
+     FROM products p
+     LEFT JOIN categories c ON c.id = p.categoria_id
+     LEFT JOIN brands b ON b.id = p.marca_id
+     WHERE p.codigo_barras = ? AND p.ativo = 1
+     ORDER BY p.nome, p.id`
+  ).all(codigoBarras) as DbRow[];
+  return rows.map(mapProduct);
+}
+
+export function getProductByBarcode(codigoBarras: string): Product | undefined {
+  return getProductsByBarcode(codigoBarras)[0];
 }
 
 export interface SaveProductInput {
@@ -283,6 +317,8 @@ export interface SaveProductInput {
   nome: string;
   categoriaId?: string;
   codigoBarras?: string;
+  marcaId?: string;
+  plu?: string;
   tipoVenda: 'UN' | 'G';
   precoVendaCentavos: number; // UN: por unidade; G: por kg
   custoCentavos?: number;
@@ -308,6 +344,10 @@ export function saveProduct(input: SaveProductInput, ator: string): Result<Produ
   if (!input.codigoBarras?.trim()) {
     return fail('VALIDACAO', 'Código de barras é obrigatório');
   }
+  const marcaId = input.marcaId?.trim() || undefined;
+  const plu = input.plu?.trim() || undefined;
+  if (plu && input.tipoVenda !== 'G') return fail('VALIDACAO', 'PLU só pode ser informado para produto vendido por peso (G)');
+  if (plu && !/^\d{1,20}$/.test(plu)) return fail('VALIDACAO', 'PLU deve conter apenas números (até 20 dígitos)');
   if (!Number.isInteger(input.precoVendaCentavos) || input.precoVendaCentavos < 0) {
     return fail('VALIDACAO', 'Preço de venda deve ser um inteiro >= 0 (centavos)');
   }
@@ -355,7 +395,7 @@ export function saveProduct(input: SaveProductInput, ator: string): Result<Produ
 
         d.prepare(
           `UPDATE products SET
-            nome = ?, categoria_id = ?, codigo_barras = ?, tipo_venda = ?,
+            nome = ?, categoria_id = ?, codigo_barras = ?, marca_id = ?, plu = ?, tipo_venda = ?,
             preco_venda_centavos = ?, custo_centavos = ?, estoque_minimo = ?,
             alerta_validade_dias = ?, ativo = ?, atualizado_em = ?
            WHERE id = ?`
@@ -363,6 +403,8 @@ export function saveProduct(input: SaveProductInput, ator: string): Result<Produ
           input.nome.trim(),
           input.categoriaId ?? null,
           input.codigoBarras ?? null,
+          marcaId ?? null,
+          plu ?? null,
           input.tipoVenda,
           input.precoVendaCentavos,
           input.custoCentavos ?? 0,
@@ -378,22 +420,24 @@ export function saveProduct(input: SaveProductInput, ator: string): Result<Produ
            VALUES (?, 'Update Product', 'Product', ?, ?, ?)`
         ).run(ator, input.id, JSON.stringify(input), ts);
 
-        return ok(mapProduct(d.prepare('SELECT * FROM products WHERE id = ?').get(input.id) as DbRow));
+        return ok(mapProduct(d.prepare('SELECT p.*, b.nome AS marca_nome FROM products p LEFT JOIN brands b ON b.id = p.marca_id WHERE p.id = ?').get(input.id) as DbRow));
       }
 
       const id = crypto.randomUUID();
       const estoqueInicial = input.estoqueAtual ?? 0;
 
       d.prepare(
-        `INSERT INTO products (id, nome, categoria_id, codigo_barras, tipo_venda,
+        `INSERT INTO products (id, nome, categoria_id, codigo_barras, marca_id, plu, tipo_venda,
           preco_venda_centavos, custo_centavos, estoque_atual, estoque_minimo,
           alerta_validade_dias, ativo, criado_em, atualizado_em)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         id,
         input.nome.trim(),
         input.categoriaId ?? null,
         input.codigoBarras ?? null,
+        marcaId ?? null,
+        plu ?? null,
         input.tipoVenda,
         input.precoVendaCentavos,
         input.custoCentavos ?? 0,
@@ -418,12 +462,12 @@ export function saveProduct(input: SaveProductInput, ator: string): Result<Produ
          VALUES (?, 'Create Product', 'Product', ?, ?, ?)`
       ).run(ator, id, JSON.stringify({ ...input, estoqueInicial }), ts);
 
-      return ok(mapProduct(d.prepare('SELECT * FROM products WHERE id = ?').get(id) as DbRow));
+      return ok(mapProduct(d.prepare('SELECT p.*, b.nome AS marca_nome FROM products p LEFT JOIN brands b ON b.id = p.marca_id WHERE p.id = ?').get(id) as DbRow));
     });
   } catch (error: unknown) {
-    if (error instanceof Error && error.message.includes('UNIQUE constraint failed: products.codigo_barras')) {
-      return fail('CONFLITO', 'Código de barras já cadastrado para outro produto');
-    }
+    if (error instanceof Error && error.message.includes('BARCODE_BRAND_CONFLICT')) return fail('CONFLITO', 'Este código de barras já está associado a outra marca.');
+    if (error instanceof Error && error.message.includes('UNIQUE constraint failed: products.plu')) return fail('CONFLITO', 'Este PLU já está cadastrado em outro produto.');
+    if (error instanceof Error && error.message.includes('PLU_REQUIRES_BULK')) return fail('VALIDACAO', 'PLU só pode ser informado para produto vendido por peso (G).');
     return fail('DB', error instanceof Error ? error.message : 'Erro ao salvar produto');
   }
 }

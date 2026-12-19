@@ -22,6 +22,8 @@ export interface DadosProduto {
   id?: string;
   nome: string;
   codigoBarras: string;
+  marcaId?: string;
+  plu?: string;
   categoriaId?: string;
   tipoVenda: 'UN' | 'G';
   precoCentavos: number;
@@ -37,7 +39,9 @@ export interface ModalProdutoProps {
   /** Produto em edição (undefined = novo cadastro). */
   produto?: Product;
   categorias: GestaoCategoria[];
+  marcas: GestaoCategoria[];
   aoCriarCategoria: (nome: string) => Promise<GestaoCategoria>;
+  aoCriarMarca: (nome: string) => Promise<GestaoCategoria>;
   ocupado: boolean;
   erroServidor?: string;
   aoFechar: () => void;
@@ -63,7 +67,9 @@ export const ModalProduto: React.FC<ModalProdutoProps> = ({
   aberto,
   produto,
   categorias,
+  marcas,
   aoCriarCategoria,
+  aoCriarMarca,
   ocupado,
   erroServidor,
   aoFechar,
@@ -71,6 +77,11 @@ export const ModalProduto: React.FC<ModalProdutoProps> = ({
 }) => {
   const [nome, setNome] = React.useState('');
   const [codigoBarras, setCodigoBarras] = React.useState('');
+  const [marcaId, setMarcaId] = React.useState('');
+  const [novaMarca, setNovaMarca] = React.useState('');
+  const [erroMarca, setErroMarca] = React.useState('');
+  const [criandoMarca, setCriandoMarca] = React.useState(false);
+  const [plu, setPlu] = React.useState('');
   const [categoriaId, setCategoriaId] = React.useState('');
   const [novaCategoria, setNovaCategoria] = React.useState('');
   const [erroCategoria, setErroCategoria] = React.useState('');
@@ -93,6 +104,20 @@ export const ModalProduto: React.FC<ModalProdutoProps> = ({
 
   const edicao = Boolean(produto);
 
+  async function adicionarMarca() {
+    setErroMarca('');
+    setCriandoMarca(true);
+    try {
+      const marca = await aoCriarMarca(novaMarca);
+      setMarcaId(marca.id);
+      setNovaMarca('');
+    } catch (error) {
+      setErroMarca(error instanceof Error ? error.message : 'Não foi possível criar a marca.');
+    } finally {
+      setCriandoMarca(false);
+    }
+  }
+
   async function adicionarCategoria() {
     setErroCategoria('');
     setCriandoCategoria(true);
@@ -112,6 +137,8 @@ export const ModalProduto: React.FC<ModalProdutoProps> = ({
     if (!aberto) return;
     setNome(produto?.nome ?? '');
     setCodigoBarras(produto?.codigoBarras ?? '');
+    setMarcaId(produto?.marcaId ?? '');
+    setPlu(produto?.plu ?? '');
     setCategoriaId(produto?.categoriaId ?? categorias[0]?.id ?? '');
     setTipoVenda(produto?.tipoVenda ?? 'UN');
     setPreco(centavosParaTexto(produto?.precoVendaCentavos));
@@ -189,6 +216,8 @@ export const ModalProduto: React.FC<ModalProdutoProps> = ({
       id: produto?.id,
       nome: nome.trim(),
       codigoBarras: codigoBarras.trim(),
+      marcaId: marcaId || undefined,
+      plu: tipoVenda === 'G' ? (plu.trim() || undefined) : undefined,
       categoriaId: categoriaId || undefined,
       tipoVenda,
       precoCentavos,
@@ -333,6 +362,26 @@ export const ModalProduto: React.FC<ModalProdutoProps> = ({
               </button>
             </div>
             {erroCategoria && <span role="alert" className="text-[15px] font-semibold text-red-700">{erroCategoria}</span>}
+          </label>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className="flex flex-col gap-1">
+            <span className="text-[17px] font-semibold text-slate-800">Marca</span>
+            <select value={marcaId} onChange={(e) => setMarcaId(e.target.value)} data-testid="produto-marca" className="min-h-[48px] rounded-xl border-2 border-slate-300 bg-white px-4 text-[18px]">
+              <option value="">Sem marca</option>
+              {marcas.map((marca) => <option key={marca.id} value={marca.id}>{marca.nome}</option>)}
+            </select>
+            <div className="mt-2 flex gap-2">
+              <input type="text" value={novaMarca} onChange={(e) => setNovaMarca(e.target.value)} maxLength={100} placeholder="Nova marca" aria-label="Nome da nova marca" data-testid="nova-marca-nome" className="min-h-[44px] min-w-0 flex-1 rounded-xl border-2 border-slate-300 px-3 text-[16px]" />
+              <button type="button" onClick={() => void adicionarMarca()} disabled={criandoMarca || !novaMarca.trim()} data-testid="criar-marca" className="min-h-[44px] rounded-xl border-2 border-emerald-700 px-3 text-[15px] font-semibold text-emerald-800 disabled:opacity-50">{criandoMarca ? 'Salvando...' : 'Adicionar'}</button>
+            </div>
+            {erroMarca && <span role="alert" className="text-[15px] font-semibold text-red-700">{erroMarca}</span>}
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-[17px] font-semibold text-slate-800">PLU (produto a granel)</span>
+            <input type="text" inputMode="numeric" maxLength={20} value={plu} onChange={(e) => setPlu(e.target.value.replace(/\D/g, ''))} disabled={tipoVenda !== 'G'} placeholder="Código PLU da balança" data-testid="produto-plu" className="min-h-[48px] rounded-xl border-2 border-slate-300 px-4 text-[18px] disabled:bg-slate-100" />
+            <span className="text-[15px] text-slate-500">Opcional nesta etapa; disponível somente para produtos vendidos por peso.</span>
           </label>
         </div>
 

@@ -21,13 +21,23 @@ function applyMigrations(db: Database.Database): void {
 
   if (current >= CURRENT_VERSION) return;
 
-  withTransaction(db, (d) => {
-    for (const migration of MIGRATIONS) {
-      if (migration.version > current) {
-        d.exec(migration.sql);
+  for (const migration of MIGRATIONS) {
+    if (migration.version <= current) continue;
+    if (migration.version === 4) {
+      // v4 reconstrói products para remover o UNIQUE global de codigo_barras.
+      // SQLite exige foreign_keys OFF fora da transação para esse rebuild.
+      db.pragma('foreign_keys = OFF');
+      try {
+        withTransaction(db, (d) => d.exec(migration.sql));
+      } finally {
+        db.pragma('foreign_keys = ON');
       }
+      const violacoes = db.pragma('foreign_key_check') as Array<Record<string, unknown>>;
+      if (violacoes.length > 0) throw new Error('Migration v4 deixou vínculos inválidos: ' + JSON.stringify(violacoes.slice(0, 5)));
+    } else {
+      withTransaction(db, (d) => d.exec(migration.sql));
     }
-  });
+  }
 }
 
 function seedIfEmpty(db: Database.Database): void {

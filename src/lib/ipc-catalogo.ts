@@ -8,6 +8,7 @@
 import {
   IPC_GESTAO,
   type GestaoCategoria,
+  type GestaoMarca,
   type GestaoEntradaEstoqueReq,
   type GestaoEntradaEstoqueMultiplaReq,
   type GestaoSaidaEstoqueReq,
@@ -28,6 +29,8 @@ export const ipcCatalogo = {
   categorias: () => call(IPC_GESTAO.categoriasListar),
   /** Cria uma categoria personalizada. */
   criarCategoria: (nome: string) => call(IPC_GESTAO.categoriasCriar, { nome }),
+  marcas: () => call(IPC_GESTAO.marcasListar),
+  criarMarca: (nome: string) => call(IPC_GESTAO.marcasCriar, { nome }),
   /** Cria ou atualiza um produto. */
   salvar: (req: { product: SalvarProdutoReq; ator: string }) =>
     call(IPC_GESTAO.produtosSalvar, req),
@@ -46,5 +49,5 @@ export const ipcCatalogo = {
   relatorioVendas: (req?: { dias?: number }) => call(IPC_GESTAO.relatoriosVendas, req),
 };
 
-export type { GestaoCategoria, GestaoLoteListado, Product };
+export type { GestaoCategoria, GestaoMarca, GestaoLoteListado, Product };
 export type { GestaoEntradaEstoqueReq, GestaoEntradaEstoqueMultiplaReq, GestaoLoteReq };

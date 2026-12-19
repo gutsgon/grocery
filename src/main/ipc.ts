@@ -28,7 +28,9 @@ import {
   createCategory,
   listAllBatches,
   getProductById,
-  getProductByBarcode,
+  getProductsByBarcode,
+  listBrands,
+  createBrand,
   saveProduct,
   desativarProduct,
   listBatchesForProduct,
@@ -172,6 +174,8 @@ function parseProduto(obj: Objeto): SaveProductInput {
     nome: textoObrigatorio(obj, 'nome', { max: 200 }),
     categoriaId: textoOpcional(obj, 'categoriaId', { max: 100 }),
     codigoBarras: textoObrigatorio(obj, 'codigoBarras', { max: 100 }),
+    marcaId: textoOpcional(obj, 'marcaId', { max: 100 }),
+    plu: textoOpcional(obj, 'plu', { max: 20 }),
     tipoVenda,
     precoVendaCentavos: inteiroObrigatorio(obj, 'precoVendaCentavos', { min: 0 }),
     custoCentavos: inteiroOpcional(obj, 'custoCentavos', { min: 0 }),
@@ -223,13 +227,13 @@ export function registerIpcHandlers(): void {
       const limite = inteiroOpcional(obj, 'limite', { min: 1, max: 100 }) ?? 20;
       if (q.length < 2) return ok([]);
 
-      const porBarcode = getProductByBarcode(q);
-      const resultados = porBarcode ? [porBarcode] : [];
+      const porBarcode = getProductsByBarcode(q);
+      const resultados = [...porBarcode];
       const porNome = listProducts({ busca: q, ativo: true }).slice(0, limite);
       for (const p of porNome) {
         if (!resultados.find((r) => r.id === p.id)) resultados.push(p);
       }
-      return ok(resultados.slice(0, limite));
+      return porBarcode.length > 0 ? ok(porBarcode) : ok(resultados.slice(0, limite));
     },
 
     'pdv:produtosAtivos': () => ok(listProducts({ ativo: true })),
@@ -400,6 +404,13 @@ export function registerIpcHandlers(): void {
     },
 
     'gestao:categorias:listar': () => ok(listCategorias()),
+
+    'gestao:marcas:listar': () => ok(listBrands()),
+
+    'gestao:marcas:criar': (payload: unknown) => {
+      const obj = exigirObjeto(payload, 'marcas:criar');
+      return createBrand(textoObrigatorio(obj, 'nome', { max: 100 }));
+    },
 
     'gestao:categorias:criar': (payload: unknown) => {
       const obj = exigirObjeto(payload, 'categorias:criar');
@@ -800,6 +811,8 @@ export const IPC_CHANNELS: readonly string[] = [
   'gestao:produtos:listar',
   'gestao:produtos:buscar',
   'gestao:categorias:listar',
+  'gestao:marcas:listar',
+  'gestao:marcas:criar',
   'gestao:categorias:criar',
   'gestao:relatorios:vendas',
   'gestao:produtos:salvar',
