@@ -70,4 +70,19 @@ describe('parser de peso impresso por OCR', () => {
   it('recusa peso zero', () => {
     expect(() => parsePrintedWeightGrams('0,000 kg')).toThrow(LabelReadError);
   });
+
+  it('usa as cinco etiquetas da foto multi-etiqueta como casos de regressão independentes', () => {
+    const labels = [
+      { plu: '005500', barcode: '005500015439', text: 'FARINHA DE BERINJELA\\nPESO: 0,516kg', grams: 516 },
+      { plu: '005400', barcode: '005400003031', text: 'GRANOLA\\nPESO: 0,066kg', grams: 66 },
+      { plu: '061900', barcode: '061900004688', text: 'SUCUPIRA\\nPESO: 0,036kg', grams: 36 },
+      { plu: '007500', barcode: '007500000804', text: 'CHIPS DE MACAXEIRA\\nPESO: 0,008kg', grams: 8 },
+      { plu: '008500', barcode: '008500042542', text: 'REQUEIJAO\\nPESO: 1,418kg', grams: 1418 },
+    ];
+
+    for (const label of labels) {
+      expect(parsePluFromScaleBarcode(label.barcode)).toBe(label.plu);
+      expect(parsePrintedWeightGrams(label.text)).toBe(label.grams);
+    }
+  });
 });

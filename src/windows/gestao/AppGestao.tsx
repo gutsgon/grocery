@@ -432,6 +432,23 @@ export const AppGestao: React.FC = () => {
     } finally { setOcupado(false); }
   }
 
+  async function editarSaidaEstoque(dados: {
+    movimentoId: number; productId: string; quantidade: number;
+    motivo: MotivoSaidaEstoque; loteId?: string; observacao?: string;
+  }): Promise<boolean> {
+    setOcupado(true);
+    setErroCatalogo('');
+    try {
+      const resultado = await ipcCatalogo.editarSaidaEstoque({ ...dados, ator: 'Dono' });
+      if (!resultado.ok) { setErroCatalogo(mensagemErro(resultado.error)); return false; }
+      mostrarToast('Saída corrigida. Estoque, lote e histórico foram atualizados.');
+      await Promise.all([carregarCatalogo(), carregarTodosProdutos(), carregarLotes(), carregarHistoricoEstoque(), carregarAlertas()]);
+      return true;
+    } finally {
+      setOcupado(false);
+    }
+  }
+
   /* Financeiro (Spec 05) */
 
   async function salvarConta(dados: DadosNovaConta) {
@@ -831,6 +848,7 @@ export const AppGestao: React.FC = () => {
             ocupado={ocupado}
             erro={erroCatalogo || undefined}
             aoRegistrar={(dados) => registrarSaida(dados)}
+            aoEditar={(dados) => editarSaidaEstoque(dados)}
             aoAtualizar={() => { void carregarHistoricoEstoque(); }}
           />
         )}

@@ -39,6 +39,7 @@ import {
   entradaEstoqueMultipla,
   getStockMovements,
   saidaEstoque,
+  editarSaidaEstoque,
   listarHistoricoEstoque,
   type SaveProductInput,
 } from './services/products';
@@ -83,7 +84,7 @@ import {
 import { construirLinkWhatsApp, tipoProviderWhatsApp } from './whatsapp';
 import { estaOnline, iniciarWorkerOutbox, processarOutboxAgora } from './workers/outbox-worker';
 import { criarBackup } from './db/backup';
-import { startMobileBridge, stopMobileBridge, getMobileBridgeStatus, resolveMobileScan } from './mobile/mobile-bridge';
+import { startMobileBridge, stopMobileBridge, getMobileBridgeStatus, resolveMobileScan, acknowledgeMobileScanReceived } from './mobile/mobile-bridge';
 import { notificarDataChanged, type EntidadeAlterada } from './events';
 import { ok, fail } from '../lib/result';
 import type { Result } from '../lib/result';
@@ -225,6 +226,11 @@ export function registerIpcHandlers(): void {
     'pdv:mobile:iniciar': async () => ok(await startMobileBridge()),
     'pdv:mobile:parar': async () => ok(await stopMobileBridge()),
     'pdv:mobile:status': () => ok(getMobileBridgeStatus()),
+    'pdv:mobile:recebida': (payload: unknown) => {
+      const obj = exigirObjeto(payload, 'mobileScanRecebida');
+      const acknowledged = acknowledgeMobileScanReceived(textoObrigatorio(obj, 'scanId', { max: 36 }));
+      return acknowledged ? ok(undefined) : fail('NAO_ENCONTRADO', 'Leitura m?vel pendente n?o encontrada.');
+    },
     'pdv:mobile:resolver': (payload: unknown) => {
       const obj = exigirObjeto(payload, 'mobileScanResolver');
       const resolved = resolveMobileScan(textoObrigatorio(obj, 'scanId', { max: 36 }));
@@ -532,6 +538,20 @@ export function registerIpcHandlers(): void {
         loteId: textoOpcional(obj, 'loteId', { max: 100 }),
         observacao: textoOpcional(obj, 'observacao', { max: 500 }),
         idempotencyKey: textoObrigatorio(obj, 'idempotencyKey', { max: 200 }),
+      }, textoObrigatorio(obj, 'ator', { max: 100 }));
+      if (resultado.ok) notificarDataChanged(['estoque', 'produtos', 'lotes', 'alertas']);
+      return resultado;
+    },
+
+    'gestao:estoque:editarSaida': (payload: unknown) => {
+      const obj = exigirObjeto(payload, 'estoque:editarSaida');
+      const resultado = editarSaidaEstoque({
+        movimentoId: inteiroObrigatorio(obj, 'movimentoId', { min: 1 }),
+        productId: textoObrigatorio(obj, 'productId', { max: 100 }),
+        quantidade: inteiroObrigatorio(obj, 'quantidade', { min: 1 }),
+        motivo: enumObrigatorio(obj, 'motivo', ['CONSUMO_INTERNO', 'PERDA', 'AVARIA', 'VENCIMENTO', 'OUTROS'] as const),
+        loteId: textoOpcional(obj, 'loteId', { max: 100 }),
+        observacao: textoOpcional(obj, 'observacao', { max: 500 }),
       }, textoObrigatorio(obj, 'ator', { max: 100 }));
       if (resultado.ok) notificarDataChanged(['estoque', 'produtos', 'lotes', 'alertas']);
       return resultado;

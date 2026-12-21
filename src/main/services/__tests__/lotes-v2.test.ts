@@ -67,7 +67,7 @@ afterEach(() => {
 
 function criarProdutoG(nome = 'Granel', precoKg = 4000): string {
   const r = saveProduct(
-    { nome, tipoVenda: 'G', precoVendaCentavos: precoKg, custoCentavos: 2000 },
+    { nome, tipoVenda: 'G', plu: '123456', precoVendaCentavos: precoKg, custoCentavos: 2000 },
     'op'
   );
   expect(r.ok).toBe(true);

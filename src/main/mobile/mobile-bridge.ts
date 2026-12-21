@@ -2,7 +2,7 @@ import { randomBytes, randomInt } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { networkInterfaces } from 'node:os';
-import { getActiveProductByPlu } from '../services/products';
+import { getActiveProductByPlu, getProductsByBarcode } from '../services/products';
 import { parsePluFromScaleBarcode, parsePrintedWeightGrams } from './label-parser';
 
 const PAIRING_TTL_MS = 5 * 60 * 1000;
@@ -17,22 +17,27 @@ export interface MobileBridgeStatus {
   running: boolean;
   port?: number;
   addresses: string[];
+  pairingQrPayloads: Array<{ address: string; payload: string }>;
   pairingCode?: string;
   pairingExpiresAt?: string;
   paired: boolean;
+  connected: boolean;
+  lastHeartbeatAt?: string;
   tokenExpiresAt?: string;
 }
 
 export interface MobileScanPreview {
   scanId: string;
   plu: string;
-  weightGrams: number;
+  mode: 'WEIGHT' | 'UNIT';
+  weightGrams?: number;
   product: {
     id: string;
     nome: string;
     plu: string;
     precoVendaCentavos: number;
     estoqueAtual: number;
+    tipoVenda: 'G' | 'UN';
   };
 }
 
@@ -45,6 +50,8 @@ let pairingCode: string | undefined;
 let pairingExpiresAt = 0;
 let accessToken: string | undefined;
 let tokenExpiresAt = 0;
+let lastHeartbeatAt = 0;
+let pendingScanReceived = false;
 let pairAttempts = new Map<string, number[]>();
 let scanAttempts = new Map<string, number[]>();
 let seenScans = new Map<string, number>();
@@ -126,6 +133,8 @@ function resetState(): void {
   pairingExpiresAt = 0;
   accessToken = undefined;
   tokenExpiresAt = 0;
+  lastHeartbeatAt = 0;
+  pendingScanReceived = false;
   pairAttempts = new Map();
   scanAttempts = new Map();
   seenScans = new Map();
@@ -138,9 +147,17 @@ function status(): MobileBridgeStatus {
     running: Boolean(server?.listening),
     port,
     addresses: localAddresses(),
+    pairingQrPayloads: pairingCode && Date.now() <= pairingExpiresAt && port
+      ? localAddresses().map((address) => ({
+          address,
+          payload: JSON.stringify({ version: 1, url: `http://${address}:${port}`, code: pairingCode }),
+        }))
+      : [],
     pairingCode: pairingCode && Date.now() <= pairingExpiresAt ? pairingCode : undefined,
     pairingExpiresAt: pairingCode && Date.now() <= pairingExpiresAt ? new Date(pairingExpiresAt).toISOString() : undefined,
     paired: Boolean(accessToken && tokenExpiresAt > Date.now()),
+    connected: Boolean(accessToken && tokenExpiresAt > Date.now() && lastHeartbeatAt > 0 && Date.now() - lastHeartbeatAt <= 12_000),
+    lastHeartbeatAt: lastHeartbeatAt > 0 ? new Date(lastHeartbeatAt).toISOString() : undefined,
     tokenExpiresAt: accessToken ? new Date(tokenExpiresAt).toISOString() : undefined,
   };
 }
@@ -188,11 +205,11 @@ export async function startMobileBridge(): Promise<MobileBridgeStatus> {
         sendJson(response, 404, { ok: false, error: 'SCAN_NOT_FOUND' });
         return;
       }
-      sendJson(response, 200, { ok: true, pending: pendingScanId === scanId, expired });
+      sendJson(response, 200, { ok: true, pending: pendingScanId === scanId, receivedByPdv: pendingScanId === scanId && pendingScanReceived, expired });
       return;
     }
 
-    if (request.method !== 'POST' || (request.url !== '/pair' && request.url !== '/scan')) {
+    if (request.method !== 'POST' || (request.url !== '/pair' && request.url !== '/scan' && request.url !== '/heartbeat')) {
       sendJson(response, 404, { ok: false, error: 'NOT_FOUND' });
       return;
     }
@@ -231,6 +248,8 @@ export async function startMobileBridge(): Promise<MobileBridgeStatus> {
 
       accessToken = randomBytes(32).toString('hex');
       tokenExpiresAt = Date.now() + TOKEN_TTL_MS;
+      lastHeartbeatAt = 0;
+      pendingScanReceived = false;
       pairingCode = undefined;
       pairingExpiresAt = 0;
       sendJson(response, 200, {
@@ -247,22 +266,38 @@ export async function startMobileBridge(): Promise<MobileBridgeStatus> {
       sendJson(response, 401, { ok: false, error: 'UNAUTHORIZED' });
       return;
     }
+    if (request.url === '/heartbeat') {
+      const pingId = body.pingId;
+      if (!hasOnlyKeys(body, ['pingId']) || typeof pingId !== 'string' || !/^[0-9a-f-]{36}$/i.test(pingId)) {
+        sendJson(response, 400, { ok: false, error: 'INVALID_HEARTBEAT' });
+        return;
+      }
+      lastHeartbeatAt = Date.now();
+      sendJson(response, 200, { ok: true, pong: pingId, serverTime: new Date(lastHeartbeatAt).toISOString() });
+      return;
+    }
+
     if (limited(scanAttempts, remoteAddress, MAX_SCANS_PER_WINDOW)) {
       sendJson(response, 429, { ok: false, error: 'RATE_LIMITED' });
       return;
     }
 
-    if (!hasOnlyKeys(body, ['scanId', 'barcode', 'ocrText'])) {
+    if (!hasOnlyKeys(body, ['scanId', 'barcode', 'ocrText', 'weightGrams', 'mode'])) {
       sendJson(response, 400, { ok: false, error: 'INVALID_SCAN' });
       return;
     }
     const scanId = body.scanId;
     const barcode = body.barcode;
     const ocrText = body.ocrText;
+    const mode = body.mode;
     if (
       typeof scanId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(scanId) ||
       typeof barcode !== 'string' || barcode.length > 64 ||
-      typeof ocrText !== 'string' || ocrText.length > 1500
+      typeof ocrText !== 'string' || ocrText.length > 1500 ||
+      (mode !== 'WEIGHT' && mode !== 'UNIT') ||
+      (body.weightGrams !== undefined && (typeof body.weightGrams !== 'number' || !Number.isSafeInteger(body.weightGrams) || body.weightGrams < 1 || body.weightGrams > 1000000)) ||
+      (mode === 'UNIT' && body.weightGrams !== undefined) ||
+      (mode === 'WEIGHT' && body.weightGrams === undefined && !ocrText.trim())
     ) {
       sendJson(response, 400, { ok: false, error: 'INVALID_SCAN' });
       return;
@@ -285,39 +320,56 @@ export async function startMobileBridge(): Promise<MobileBridgeStatus> {
       return;
     }
 
-    let plu: string;
-    let weightGrams: number;
+    let plu: string | undefined;
+    let weightGrams: number | undefined;
+    let product: ReturnType<typeof getActiveProductByPlu>;
     try {
-      plu = parsePluFromScaleBarcode(barcode);
-      weightGrams = parsePrintedWeightGrams(ocrText);
+      if (mode === 'WEIGHT') {
+        plu = parsePluFromScaleBarcode(barcode);
+        weightGrams = body.weightGrams === undefined ? parsePrintedWeightGrams(ocrText) : body.weightGrams as number;
+        product = getActiveProductByPlu(plu);
+      } else {
+        const matches = getProductsByBarcode(barcode).filter((item) => item.ativo && item.tipoVenda === 'UN');
+        if (matches.length !== 1) {
+          sendJson(response, matches.length > 1 ? 409 : 404, {
+            ok: false,
+            error: matches.length > 1 ? 'BARCODE_AMBIGUOUS' : 'PRODUCT_NOT_FOUND',
+          });
+          return;
+        }
+        product = matches[0];
+      }
     } catch (error) {
       sendJson(response, 422, {
         ok: false,
         error: 'LABEL_NOT_RECOGNIZED',
-        message: error instanceof Error ? error.message : 'Etiqueta não reconhecida.',
+        message: error instanceof Error ? error.message : 'Etiqueta n?o reconhecida.',
       });
       return;
     }
 
-    const product = getActiveProductByPlu(plu);
-    if (!product || !product.plu) {
-      sendJson(response, 404, { ok: false, error: 'PLU_NOT_FOUND' });
+    if (!product || !product.ativo || (mode === 'WEIGHT' && (product.tipoVenda !== 'G' || !product.plu)) ||
+        (mode === 'UNIT' && product.tipoVenda !== 'UN')) {
+      sendJson(response, 404, { ok: false, error: mode === 'WEIGHT' ? 'PLU_NOT_FOUND' : 'PRODUCT_NOT_FOUND' });
       return;
     }
 
     seenScans.set(scanId, now);
     pendingScanId = scanId;
+    pendingScanReceived = false;
     pendingScanExpiresAt = now + PENDING_SCAN_TTL_MS;
     const preview: MobileScanPreview = {
       scanId,
-      plu,
+      mode,
+      plu: product.plu ?? '',
       weightGrams,
       product: {
         id: product.id,
         nome: product.nome,
-        plu: product.plu,
+        plu: product.plu ?? '',
         precoVendaCentavos: product.precoVendaCentavos,
         estoqueAtual: product.estoqueAtual,
+        tipoVenda: product.tipoVenda,
       },
     };
     mobileBridgeEvents.emit('scan', preview);
@@ -345,6 +397,12 @@ export async function startMobileBridge(): Promise<MobileBridgeStatus> {
   return status();
 }
 
+export function acknowledgeMobileScanReceived(scanId: string): boolean {
+  if (!pendingScanId || pendingScanId !== scanId || Date.now() > pendingScanExpiresAt) return false;
+  pendingScanReceived = true;
+  return true;
+}
+
 export function resolveMobileScan(scanId: string): boolean {
   if (!pendingScanId || pendingScanId !== scanId) return false;
   if (Date.now() > pendingScanExpiresAt) {
@@ -353,6 +411,7 @@ export function resolveMobileScan(scanId: string): boolean {
     return false;
   }
   pendingScanId = undefined;
+  pendingScanReceived = false;
   pendingScanExpiresAt = 0;
   return true;
 }

@@ -60,3 +60,21 @@ Permitir registrar retiradas de estoque sem editar o saldo diretamente, com moti
 - E2E: pesquisar lote por código parcial/completo e pela validade em DD/MM/AAAA/AAAA-MM-DD.
 - E2E: filtrar lote por data exata e intervalo, verificar que os resultados fora do período não aparecem.
 - E2E: alternar o motivo entre vencimento e demais motivos e confirmar que a pesquisa nunca permite selecionar lote inelegível.
+
+
+## Aditivo — edição de saídas no histórico e ações do catálogo (19/12/2026)
+
+### Catálogo
+- Manter ações de edição acessíveis na linha de cada produto.
+- A remoção padrão é lógica (desativar), nunca apagar fisicamente produtos que possuam vendas, lotes ou movimentos vinculados; preservar referências históricas e permitir consultar inativos.
+- Tornar explícito na interface o motivo da remoção lógica e permitir reativar um produto inativo.
+
+### Editar saída no histórico
+- Oferecer edição apenas para movimentos negativos de saída manual registrados como AJUSTE/PERDA e identificáveis como baixa de estoque; nunca permitir editar entradas, vendas, estornos ou movimentações de venda.
+- Campos editáveis: motivo, produto, quantidade inteira na unidade-base do produto (unidades/gramas), observação e lote quando o produto exigir lote.
+- A alteração deve ocorrer em transação única: devolver a quantidade anterior ao produto/lote original, validar o novo produto/lote e aplicar a nova baixa; atualizar o registro original mantendo o mesmo ID/data e gravar auditoria com valores anteriores/novos e ator.
+- Se o novo saldo não comportar a alteração, rejeitar integralmente sem modificar estoque nem histórico.
+- Se houver lotes, respeitar saldo real do lote, produto, validade e consistência entre soma dos lotes e estoque materializado. Alterar produto implica selecionar lote compatível; não converter automaticamente lote entre produtos.
+- Exibir observação separada do motivo na listagem e no formulário. Dados antigos sem observação devem continuar legíveis.
+- Edições de movimentos que foram divididos em múltiplos lotes devem ser feitas por movimento individual, com alocação preservada; a UI deve deixar claro o lote de cada linha.
+- Testes devem provar rollback, consistência do ledger, saldo dos lotes, restrição a movimentos elegíveis e trilha de auditoria.

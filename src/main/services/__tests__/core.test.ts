@@ -61,7 +61,8 @@ let sequenciaCodigoBarrasTeste = 0;
 function saveProduct(input: Parameters<typeof saveProductReal>[0], ator: string) {
   return saveProductReal({
     ...input,
-    codigoBarras: input.codigoBarras ?? `TEST-${++sequenciaCodigoBarrasTeste}`,
+    codigoBarras: input.codigoBarras ?? (input.tipoVenda === 'G' ? undefined : 'TEST-' + (++sequenciaCodigoBarrasTeste)),
+    plu: input.plu ?? (input.tipoVenda === 'G' ? String(100000 + ++sequenciaCodigoBarrasTeste).slice(-6) : undefined),
   }, ator);
 }
 
@@ -185,12 +186,12 @@ describe('Migração do banco', () => {
     }
   });
 
-  it('cria todas as tabelas e define user_version = 4', () => {
+  it('cria todas as tabelas e define user_version = 5', () => {
     const db = openTestDb();
     initDb();
 
     const version = db.pragma('user_version', { simple: true }) as number;
-    expect(version).toBe(4);
+    expect(version).toBe(5);
 
     const tabelas = db
       .prepare("SELECT name FROM sqlite_master WHERE type='table'")
@@ -217,7 +218,7 @@ describe('Migração do banco', () => {
     initDb();
     initDb();
     const version = db.pragma('user_version', { simple: true }) as number;
-    expect(version).toBe(4);
+    expect(version).toBe(5);
     closeDb();
   });
 });
@@ -334,14 +335,28 @@ describe('Produtos', () => {
   });
 
   it('PLU é exclusivo e só pode ser usado em produto a granel', () => {
-    const granel = saveProduct({ nome: 'Castanha a granel', codigoBarras: 'PLU-1', plu: '1234', tipoVenda: 'G', precoVendaCentavos: 5000 }, 'op');
+    const granel = saveProduct({ nome: 'Castanha a granel', plu: '001234', tipoVenda: 'G', precoVendaCentavos: 5000 }, 'op');
     expect(granel.ok).toBe(true);
-    const duplicado = saveProduct({ nome: 'Amendoim a granel', codigoBarras: 'PLU-2', plu: '1234', tipoVenda: 'G', precoVendaCentavos: 3000 }, 'op');
+    const duplicado = saveProduct({ nome: 'Amendoim a granel', plu: '001234', tipoVenda: 'G', precoVendaCentavos: 3000 }, 'op');
     expect(duplicado.ok).toBe(false);
     if (!duplicado.ok) expect(duplicado.error.code).toBe('CONFLITO');
     const unidade = saveProduct({ nome: 'Produto UN com PLU', codigoBarras: 'PLU-3', plu: '9999', tipoVenda: 'UN', precoVendaCentavos: 1000 }, 'op');
     expect(unidade.ok).toBe(false);
     if (!unidade.ok) expect(unidade.error.code).toBe('VALIDACAO');
+  });
+
+  it('exige PLU de at? 6 d?gitos para granel e permite cadastro sem c?digo de barras', () => {
+    const valido = saveProductReal({ nome: 'Cha a granel', tipoVenda: 'G', plu: '066200', precoVendaCentavos: 4500, ativo: true }, 'op');
+    expect(valido.ok).toBe(true);
+    if (valido.ok) expect(valido.data.plu).toBe('066200');
+
+    const semPlu = saveProductReal({ nome: 'Sem PLU', tipoVenda: 'G', precoVendaCentavos: 4500 }, 'op');
+    expect(semPlu.ok).toBe(false);
+    if (!semPlu.ok) expect(semPlu.error.code).toBe('VALIDACAO');
+
+    const pluLongo = saveProductReal({ nome: 'PLU longo', tipoVenda: 'G', plu: '1234567', precoVendaCentavos: 4500 }, 'op');
+    expect(pluLongo.ok).toBe(false);
+    if (!pluLongo.ok) expect(pluLongo.error.code).toBe('VALIDACAO');
   });
 
   it('entrada de estoque com lote', () => {

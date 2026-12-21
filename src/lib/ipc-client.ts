@@ -110,6 +110,7 @@ export const ipcPdv = {
   mobileBridgeParar: () => call(IPC_PDV.mobileBridgeParar),
   mobileBridgeStatus: () => call(IPC_PDV.mobileBridgeStatus),
   mobileScanResolver: (req: { scanId: string }) => call(IPC_PDV.mobileScanResolver, req),
+  mobileScanRecebida: (req: { scanId: string }) => call(IPC_PDV.mobileScanRecebida, req),
 };
 
 /* ── Gestão (usados pelo PDV quando necessário) ───────────────── */
@@ -211,11 +212,15 @@ export function ouvirLeituraMobile(aoReceber: (leitura: PDVMobileScanPreview) =>
     const value = payload as Partial<PDVMobileScanPreview>;
     if (
       typeof value.scanId === 'string' &&
+      (value.mode === 'UNIT' || value.mode === 'WEIGHT') &&
       typeof value.plu === 'string' &&
-      Number.isInteger(value.weightGrams) &&
+      (value.mode === 'UNIT'
+        ? value.weightGrams === undefined
+        : Number.isSafeInteger(value.weightGrams) && Number(value.weightGrams) > 0) &&
       value.product &&
       typeof value.product.id === 'string' &&
-      typeof value.product.nome === 'string'
+      typeof value.product.nome === 'string' &&
+      (value.mode === 'UNIT' ? value.product.tipoVenda === 'UN' : value.product.tipoVenda === 'G')
     ) {
       aoReceber(value as PDVMobileScanPreview);
     }

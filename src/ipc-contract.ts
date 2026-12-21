@@ -47,6 +47,7 @@ export const IPC_PDV = {
   mobileBridgeParar: 'pdv:mobile:parar',
   mobileBridgeStatus: 'pdv:mobile:status',
   mobileScanResolver: 'pdv:mobile:resolver',
+  mobileScanRecebida: 'pdv:mobile:recebida',
 } as const;
 
 /* ── Canais da Gestão ─────────────────────────────────────────── */
@@ -68,6 +69,7 @@ export const IPC_GESTAO = {
   estoqueEntradaMultipla: 'gestao:estoque:entradaMultipla',
   estoqueMovimentos: 'gestao:estoque:movimentos',
   estoqueSaida: 'gestao:estoque:saida',
+  estoqueEditarSaida: 'gestao:estoque:editarSaida',
   estoqueHistorico: 'gestao:estoque:historico',
   relatoriosVendas: 'gestao:relatorios:vendas',
   financeiroListar: 'gestao:financeiro:listar',
@@ -189,22 +191,27 @@ export interface PDVMobileBridgeStatus {
   running: boolean;
   port?: number;
   addresses: string[];
+  pairingQrPayloads: Array<{ address: string; payload: string }>;
   pairingCode?: string;
   pairingExpiresAt?: string;
   paired: boolean;
+  connected: boolean;
+  lastHeartbeatAt?: string;
   tokenExpiresAt?: string;
 }
 
 export interface PDVMobileScanPreview {
   scanId: string;
+  mode: 'WEIGHT' | 'UNIT';
   plu: string;
-  weightGrams: number;
+  weightGrams?: number;
   product: {
     id: string;
     nome: string;
     plu: string;
     precoVendaCentavos: number;
     estoqueAtual: number;
+    tipoVenda: TipoVenda;
   };
 }
 
@@ -315,6 +322,16 @@ export interface GestaoSaidaEstoqueReq {
   ator: string;
 }
 
+export interface GestaoEditarSaidaEstoqueReq {
+  movimentoId: number;
+  productId: string;
+  quantidade: number;
+  motivo: MotivoSaidaEstoque;
+  loteId?: string;
+  observacao?: string;
+  ator: string;
+}
+
 export interface HistoricoMovimentoEstoque {
   id: number;
   productId: string;
@@ -324,6 +341,7 @@ export interface HistoricoMovimentoEstoque {
   quantidade: number;
   criadoEm: string;
   motivo?: string;
+  observacao?: string;
   batchId?: string;
   codigoLote?: string;
   ator?: string;
@@ -494,6 +512,7 @@ export type IPCHandlers = {
   [IPC_PDV.mobileBridgeParar]: () => Promise<Result<PDVMobileBridgeStatus>>;
   [IPC_PDV.mobileBridgeStatus]: () => Promise<Result<PDVMobileBridgeStatus>>;
   [IPC_PDV.mobileScanResolver]: (req: { scanId: string }) => Promise<Result<void>>;
+  [IPC_PDV.mobileScanRecebida]: (req: { scanId: string }) => Promise<Result<void>>;
   [IPC_PDV.buscarProduto]: (req: PDVBuscarProdutoReq) => Promise<Result<Product[]>>;
   [IPC_PDV.produtosAtivos]: () => Promise<Result<Product[]>>;
   [IPC_PDV.confirmarVenda]: (req: PDVConfirmarVendaReq) => Promise<Result<Sale>>;
@@ -539,6 +558,7 @@ export type IPCHandlers = {
   [IPC_GESTAO.estoqueEntrada]: (req: GestaoEntradaEstoqueReq) => Promise<Result<void>>;
   [IPC_GESTAO.estoqueEntradaMultipla]: (req: GestaoEntradaEstoqueMultiplaReq) => Promise<Result<{ codigoLote: string }>>;
   [IPC_GESTAO.estoqueSaida]: (req: GestaoSaidaEstoqueReq) => Promise<Result<{ movimentos: number; replayed?: boolean }>>;
+  [IPC_GESTAO.estoqueEditarSaida]: (req: GestaoEditarSaidaEstoqueReq) => Promise<Result<void>>;
   [IPC_GESTAO.estoqueHistorico]: (req?: { productId?: string; tipo?: 'ENTRADA' | 'VENDA' | 'ESTORNO' | 'AJUSTE' | 'PERDA'; limite?: number }) => Promise<Result<HistoricoMovimentoEstoque[]>>;
   [IPC_GESTAO.estoqueMovimentos]: (req: { productId: string; limite?: number }) => Promise<
     Result<

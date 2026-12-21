@@ -8,6 +8,7 @@
 
 import React from 'react';
 import { AlertTriangle } from 'lucide-react';
+import QRCode from 'qrcode';
 import type { PDVMobileBridgeStatus, PDVMobileScanPreview } from '../../ipc-contract';
 import type {
   AlertaResumo,
@@ -100,6 +101,7 @@ export const AppPDV: React.FC = () => {
   const [carregando, setCarregando] = React.useState(false);
   const [mobilePainelAberto, setMobilePainelAberto] = React.useState(false);
   const [mobileBridge, setMobileBridge] = React.useState<PDVMobileBridgeStatus | null>(null);
+  const [mobileQrImages, setMobileQrImages] = React.useState<Array<{ address: string; dataUrl: string }>>([]);
   const [leituraMobile, setLeituraMobile] = React.useState<PDVMobileScanPreview | null>(null);
   const [processandoMobile, setProcessandoMobile] = React.useState(false);
 
@@ -206,13 +208,62 @@ export const AppPDV: React.FC = () => {
       if (resultado.ok) setMobileBridge(resultado.data);
     });
     return ouvirLeituraMobile((leitura) => {
-      setLeituraMobile(leitura);
-      setMobilePainelAberto(true);
-      void ipcPdv.mobileBridgeStatus().then((resultado) => {
-        if (resultado.ok) setMobileBridge(resultado.data);
-      });
+      void (async () => {
+        const confirmacao = await ipcPdv.mobileScanRecebida({ scanId: leitura.scanId });
+        if (!confirmacao.ok) {
+          mostrarErro(confirmacao.error);
+          return;
+        }
+        const detalhe = await ipcGestao.produtosDetalhe({ id: leitura.product.id });
+        if (!detalhe.ok) {
+          mostrarErro(detalhe.error);
+          await ipcPdv.mobileScanResolver({ scanId: leitura.scanId });
+          return;
+        }
+        const produto = detalhe.data;
+        const quantidade = leitura.mode === 'UNIT' ? 1 : leitura.weightGrams;
+        const unidadeCorreta = leitura.mode === 'UNIT'
+          ? produto.tipoVenda === 'UN'
+          : produto.tipoVenda === 'G' && Boolean(produto.plu) && produto.plu === leitura.plu;
+        if (!produto.ativo || !unidadeCorreta || !Number.isSafeInteger(quantidade) || !quantidade || quantidade <= 0) {
+          mostrarErro({ code: 'VALIDACAO', message: 'O produto ou a unidade n?o corresponde ao modo de leitura. Confira o cadastro e tente novamente.' });
+          await ipcPdv.mobileScanResolver({ scanId: leitura.scanId });
+          return;
+        }
+        const quantidadeNoCarrinho = carrinho
+          .filter((item) => item.productId === produto.id)
+          .reduce((total, item) => total + item.quantidade, 0);
+        if (produto.estoqueAtual - quantidadeNoCarrinho < quantidade) {
+          mostrarErro({ code: 'ESTOQUE_INSUFICIENTE', message: 'Estoque insuficiente para ' + produto.nome + '. Dispon?vel: ' + Math.max(0, produto.estoqueAtual - quantidadeNoCarrinho) + (produto.tipoVenda === 'G' ? ' g.' : ' un.') });
+          await ipcPdv.mobileScanResolver({ scanId: leitura.scanId });
+          return;
+        }
+        const liberado = await ipcPdv.mobileScanResolver({ scanId: leitura.scanId });
+        if (!liberado.ok) {
+          mostrarErro(liberado.error);
+          return;
+        }
+        setCarrinho((atual) => adicionarItem(atual, produto, quantidade));
+        setLeituraMobile(null);
+        setMobilePainelAberto(false);
+        mostrarToast(produto.tipoVenda === 'G'
+          ? produto.nome + ': ' + quantidade + ' g adicionados ao carrinho.'
+          : produto.nome + ': 1 unidade adicionada ao carrinho.');
+        focarBusca();
+      })();
     });
-  }, []);
+  }, [carrinho]);
+
+  React.useEffect(() => {
+    const payloads = mobileBridge?.pairingQrPayloads ?? [];
+    let ativo = true;
+    void Promise.all(payloads.map(async ({ address, payload }) => ({
+      address,
+      dataUrl: await QRCode.toDataURL(payload, { width: 220, margin: 2, errorCorrectionLevel: 'M' }),
+    }))).then((images) => { if (ativo) setMobileQrImages(images); })
+      .catch(() => { if (ativo) setMobileQrImages([]); });
+    return () => { ativo = false; };
+  }, [mobileBridge?.pairingQrPayloads]);
 
   React.useEffect(() => {
     const intervalo = window.setInterval(() => {
@@ -222,14 +273,14 @@ export const AppPDV: React.FC = () => {
   }, []);
 
   React.useEffect(() => {
-    if (!mobilePainelAberto || !mobileBridge?.running) return;
+    if (!mobileBridge?.running) return;
     const intervalo = window.setInterval(() => {
       void ipcPdv.mobileBridgeStatus().then((resultado) => {
         if (resultado.ok) setMobileBridge(resultado.data);
       });
     }, 2500);
     return () => window.clearInterval(intervalo);
-  }, [mobilePainelAberto, mobileBridge?.running]);
+  }, [mobileBridge?.running]);
 
   React.useEffect(() => {
     return ouvirDataChanged((entities) => {
@@ -411,10 +462,11 @@ export const AppPDV: React.FC = () => {
     const quantidadeNoCarrinho = carrinho
       .filter((item) => item.productId === produto.id)
       .reduce((total, item) => total + item.quantidade, 0);
-    if (produto.estoqueAtual - quantidadeNoCarrinho < leitura.weightGrams) {
+    const pesoGramas = leitura.weightGrams ?? 0;
+    if (produto.estoqueAtual - quantidadeNoCarrinho < pesoGramas) {
       setBanner({
         titulo: 'Estoque insuficiente',
-        mensagem: `Estoque disponível: ${Math.max(0, produto.estoqueAtual - quantidadeNoCarrinho)} g. Etiqueta: ${leitura.weightGrams} g.`,
+        mensagem: `Estoque disponível: ${Math.max(0, produto.estoqueAtual - quantidadeNoCarrinho)} g. Etiqueta: ${pesoGramas} g.`,
       });
       setProcessandoMobile(false);
       return;
@@ -427,9 +479,9 @@ export const AppPDV: React.FC = () => {
       return;
     }
 
-    setCarrinho((atual) => adicionarItem(atual, produto, leitura.weightGrams));
+    setCarrinho((atual) => adicionarItem(atual, produto, pesoGramas));
     setLeituraMobile(null);
-    mostrarToast(`${produto.nome}: ${leitura.weightGrams} g adicionados ao carrinho.`);
+    mostrarToast(`${produto.nome}: ${pesoGramas} g adicionados ao carrinho.`);
     setProcessandoMobile(false);
     focarBusca();
   }
@@ -826,20 +878,30 @@ export const AppPDV: React.FC = () => {
           {mobileBridge?.running && (
             <div className="mt-3 grid gap-3 text-sm text-slate-800 md:grid-cols-2">
               <div className="rounded-lg bg-white p-3">
-                <p className="font-semibold">Endereço do PDV</p>
-                {mobileBridge.addresses.length > 0 ? mobileBridge.addresses.map((address) => (
-                  <p key={address} className="font-mono text-base">{address}:{mobileBridge.port}</p>
-                )) : <p className="text-amber-800">Nenhum endereço IPv4 privado foi encontrado neste computador.</p>}
+                <p className="font-semibold">Escaneie para conectar</p>
+                <p className="mb-2 text-xs text-slate-600">No Android, toque em “Escanear QR de conexão” e aponte a câmera para um dos códigos abaixo.</p>
+                {mobileQrImages.length > 0 ? (
+                  <div className="flex flex-wrap gap-4">
+                    {mobileQrImages.map(({ address, dataUrl }) => (
+                      <div key={address} className="flex flex-col items-center rounded-lg border border-slate-200 p-2">
+                        <img src={dataUrl} alt={`QR Code de conexão para ${address}`} width={180} height={180} />
+                        <span className="font-mono text-xs">{address}:{mobileBridge.port}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : <p className="text-amber-800">Nenhum endereço IPv4 privado disponível para gerar o QR Code.</p>}
               </div>
               <div className="rounded-lg bg-white p-3">
                 {mobileBridge.pairingCode ? (
                   <>
-                    <p className="font-semibold">Código temporário de pareamento</p>
+                    <p className="font-semibold">Código temporário de pareamento (alternativa manual)</p>
                     <p className="font-mono text-2xl font-bold tracking-[0.25em]">{mobileBridge.pairingCode}</p>
-                    <p className="text-xs text-slate-600">Expira em 5 minutos. Digite-o no aplicativo Android.</p>
+                    <p className="text-xs text-slate-600">Expira em 5 minutos. Use o QR Code ou informe o endereço e código manualmente.</p>
                   </>
+                ) : mobileBridge.connected ? (
+                  <p className="font-semibold text-emerald-800">Celular conectado e respondendo ao ping/pong. Aguardando leitura de etiqueta.</p>
                 ) : mobileBridge.paired ? (
-                  <p className="font-semibold text-emerald-800">Celular pareado. Aguardando leitura de etiqueta.</p>
+                  <p className="font-semibold text-amber-800">Celular pareado, mas sem heartbeat recente. Verifique o Wi-Fi ou abra o aplicativo no celular.</p>
                 ) : (
                   <p className="text-amber-800">Código expirado ou sessão encerrada. Gere um novo código para conectar o celular.</p>
                 )}
@@ -858,9 +920,9 @@ export const AppPDV: React.FC = () => {
               <div><p className="text-xs uppercase text-slate-500">Produto</p><p className="text-lg font-bold">{leituraMobile.product.nome}</p></div>
               <div className="grid grid-cols-2 gap-3">
                 <div><p className="text-xs uppercase text-slate-500">PLU</p><p className="font-mono text-lg font-semibold">{leituraMobile.plu}</p></div>
-                <div><p className="text-xs uppercase text-slate-500">Peso da etiqueta</p><p className="text-lg font-bold">{leituraMobile.weightGrams.toLocaleString('pt-BR')} g</p></div>
+                <div><p className="text-xs uppercase text-slate-500">Peso da etiqueta</p><p className="text-lg font-bold">{(leituraMobile.weightGrams ?? 0).toLocaleString('pt-BR')} g</p></div>
                 <div><p className="text-xs uppercase text-slate-500">Preço cadastrado</p><p className="font-semibold">{(leituraMobile.product.precoVendaCentavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}/kg</p></div>
-                <div><p className="text-xs uppercase text-slate-500">Total calculado no PDV</p><p className="text-lg font-bold text-emerald-800">{(precoGramasParaCentavos(leituraMobile.weightGrams, leituraMobile.product.precoVendaCentavos) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</p></div>
+                <div><p className="text-xs uppercase text-slate-500">Total calculado no PDV</p><p className="text-lg font-bold text-emerald-800">{(precoGramasParaCentavos(leituraMobile.weightGrams ?? 0, leituraMobile.product.precoVendaCentavos) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</p></div>
               </div>
             </div>
             <div className="mt-5 flex flex-wrap justify-end gap-2">

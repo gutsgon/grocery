@@ -26,6 +26,7 @@ import {
   getProductById,
   listBatchesForProduct,
   saidaEstoque,
+  editarSaidaEstoque,
   listarHistoricoEstoque,
   reconciliarEstoque,
 } from '../products';
@@ -45,6 +46,7 @@ function criarProduto(tipoVenda: 'UN' | 'G', estoqueAtual = 0): string {
     nome: 'Produto de teste ' + (++barcodeSeq),
     codigoBarras: 'STOCK-OUT-' + barcodeSeq,
     tipoVenda,
+    plu: tipoVenda === 'G' ? '123456' : undefined,
     precoVendaCentavos: tipoVenda === 'G' ? 5000 : 1000,
     estoqueAtual,
   }, 'Dono');
@@ -98,6 +100,27 @@ describe('SaÃ­das de estoque (Spec 09)', () => {
     expect(lotes.find((l) => l.id === primeiro)?.quantidadeAtual).toBe(100);
     expect(lotes.find((l) => l.id === segundo)?.quantidadeAtual).toBe(75);
     expect(getProductById(id)?.estoqueAtual).toBe(175);
+  });
+
+  it('edita uma saída com lote e preserva o saldo do lote e o estoque materializado', () => {
+    const id = criarProduto('G');
+    const lote = adicionarLote(id, 'LT-EDITAR-SAIDA', 100, '2099-01-10');
+    const criada = saidaEstoque({
+      productId: id, quantidade: 20, modo: 'MANUAL', motivo: 'AVARIA',
+      loteId: lote, idempotencyKey: 'editar-lote-saida-1',
+    }, 'Dono');
+    expect(criada.ok).toBe(true);
+
+    const movimento = listarHistoricoEstoque({ productId: id })[0];
+    const editada = editarSaidaEstoque({
+      movimentoId: movimento.id, productId: id, quantidade: 35,
+      motivo: 'PERDA', loteId: lote, observacao: 'Derramamento',
+    }, 'Dono');
+
+    expect(editada.ok).toBe(true);
+    expect(getProductById(id)?.estoqueAtual).toBe(65);
+    expect(listBatchesForProduct(id).find((l) => l.id === lote)?.quantidadeAtual).toBe(65);
+    expect(reconciliarEstoque(id).consistente).toBe(true);
   });
 
   it('baixa por vencimento somente de lotes vencidos', () => {
@@ -178,7 +201,80 @@ describe('SaÃ­das de estoque (Spec 09)', () => {
       idempotencyKey: 'outros-valido-1',
     }, 'Dono');
     expect(valido.ok).toBe(true);
-    expect(listarHistoricoEstoque({ productId: id })[0].motivo).toContain('Retirada para demonstraÃ§Ã£o');
+    expect(listarHistoricoEstoque({ productId: id })[0]).toMatchObject({ motivo: 'OUTROS', observacao: 'Retirada para demonstraÃ§Ã£o' });
+  });
+
+  it('edita motivo, quantidade e observação da saída e mantém o saldo consistente', () => {
+    const id = criarProduto('UN', 20);
+    const criada = saidaEstoque({
+      productId: id, quantidade: 4, modo: 'MANUAL', motivo: 'PERDA',
+      observacao: 'Embalagem danificada', idempotencyKey: 'editar-saida-1',
+    }, 'Dono');
+    expect(criada.ok).toBe(true);
+    const movimento = listarHistoricoEstoque({ productId: id })[0];
+
+    const editada = editarSaidaEstoque({
+      movimentoId: movimento.id, productId: id, quantidade: 7,
+      motivo: 'AVARIA', observacao: 'Produto amassado',
+    }, 'Dono');
+
+    expect(editada.ok).toBe(true);
+    expect(getProductById(id)?.estoqueAtual).toBe(13);
+    expect(listarHistoricoEstoque({ productId: id })[0]).toMatchObject({
+      quantidade: -7, motivo: 'AVARIA', observacao: 'Produto amassado',
+    });
+    expect(reconciliarEstoque(id).consistente).toBe(true);
+    expect(getDb().prepare("SELECT COUNT(*) AS n FROM audit_log WHERE acao = 'Edit Stock Outflow'").get()).toMatchObject({ n: 1 });
+  });
+
+  it('permite corrigir o produto da saída e move o saldo entre produtos atomicamente', () => {
+    const original = criarProduto('UN', 20);
+    const destino = criarProduto('UN', 15);
+    expect(saidaEstoque({
+      productId: original, quantidade: 5, modo: 'MANUAL', motivo: 'CONSUMO_INTERNO',
+      idempotencyKey: 'editar-produto-saida-1',
+    }, 'Dono').ok).toBe(true);
+    const movimento = listarHistoricoEstoque({ productId: original })[0];
+
+    const editada = editarSaidaEstoque({
+      movimentoId: movimento.id, productId: destino, quantidade: 3,
+      motivo: 'OUTROS', observacao: 'Correção de cadastro',
+    }, 'Dono');
+
+    expect(editada.ok).toBe(true);
+    expect(getProductById(original)?.estoqueAtual).toBe(20);
+    expect(getProductById(destino)?.estoqueAtual).toBe(12);
+    expect(reconciliarEstoque(original).consistente).toBe(true);
+    expect(reconciliarEstoque(destino).consistente).toBe(true);
+    expect(listarHistoricoEstoque({ productId: destino })[0]).toMatchObject({
+      quantidade: -3, motivo: 'OUTROS', observacao: 'Correção de cadastro',
+    });
+  });
+
+  it('faz rollback da edição quando a nova quantidade excede o saldo', () => {
+    const id = criarProduto('UN', 5);
+    expect(saidaEstoque({
+      productId: id, quantidade: 2, modo: 'MANUAL', motivo: 'PERDA',
+      idempotencyKey: 'editar-saldo-insuficiente-1',
+    }, 'Dono').ok).toBe(true);
+    const movimento = listarHistoricoEstoque({ productId: id })[0];
+    const resultado = editarSaidaEstoque({
+      movimentoId: movimento.id, productId: id, quantidade: 999,
+      motivo: 'PERDA',
+    }, 'Dono');
+    expect(resultado.ok).toBe(false);
+    expect(getProductById(id)?.estoqueAtual).toBe(3);
+    expect(listarHistoricoEstoque({ productId: id })[0].quantidade).toBe(-2);
+    expect(reconciliarEstoque(id).consistente).toBe(true);
+  });
+
+  it('não permite editar venda, entrada ou estorno pelo editor de saídas', () => {
+    const id = criarProduto('UN', 5);
+    const entradaId = Number(getDb().prepare("INSERT INTO stock_movements (product_id, tipo, quantidade, motivo, criado_em) VALUES (?, 'ENTRADA', 1, 'teste', datetime('now'))").run(id).lastInsertRowid);
+    const resultado = editarSaidaEstoque({
+      movimentoId: entradaId, productId: id, quantidade: 1, motivo: 'PERDA',
+    }, 'Dono');
+    expect(resultado.ok).toBe(false);
   });
 
   it('nÃ£o permite baixa de produto inativo', () => {

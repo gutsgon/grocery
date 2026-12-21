@@ -34,7 +34,7 @@ export const ModalDesativarProduto: React.FC<ModalDesativarProdutoProps> = ({
   return (
     <Modal
       aberto={aberto}
-      titulo="Desativar produto"
+      titulo="Excluir do catálogo"
       descricao="Esta ação pode ser desfeita depois."
       onFechar={aoFechar}
       largura="sm"
@@ -50,7 +50,7 @@ export const ModalDesativarProduto: React.FC<ModalDesativarProdutoProps> = ({
             data-testid="confirmar-desativar-produto"
           >
             <Ban className="h-5 w-5" aria-hidden="true" />
-            Desativar produto
+            Excluir do catálogo
           </Botao>
         </>
       }

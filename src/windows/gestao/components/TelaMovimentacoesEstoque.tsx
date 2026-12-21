@@ -22,6 +22,14 @@ export interface TelaMovimentacoesEstoqueProps {
     idempotencyKey: string;
   }) => Promise<boolean>;
   aoAtualizar: () => void;
+  aoEditar: (dados: {
+    movimentoId: number;
+    productId: string;
+    quantidade: number;
+    motivo: MotivoSaidaEstoque;
+    loteId?: string;
+    observacao?: string;
+  }) => Promise<boolean>;
 }
 
 const MOTIVOS: Array<{ value: MotivoSaidaEstoque; label: string }> = [
@@ -51,7 +59,7 @@ function motivoTexto(valor?: string): string {
 }
 
 export const TelaMovimentacoesEstoque: React.FC<TelaMovimentacoesEstoqueProps> = ({
-  produtos, lotes, historico, ocupado, erro, aoRegistrar, aoAtualizar,
+  produtos, lotes, historico, ocupado, erro, aoRegistrar, aoAtualizar, aoEditar,
 }) => {
   const [productId, setProductId] = React.useState('');
   const [buscaLote, setBuscaLote] = React.useState('');
@@ -67,6 +75,17 @@ export const TelaMovimentacoesEstoque: React.FC<TelaMovimentacoesEstoqueProps> =
   const [filtroHistorico, setFiltroHistorico] = React.useState('');
   const [filtroTipo, setFiltroTipo] = React.useState('');
   const [historicoExpandido, setHistoricoExpandido] = React.useState(false);
+  const [movimentoEditando, setMovimentoEditando] = React.useState<HistoricoMovimentoEstoque | null>(null);
+  const [editProductId, setEditProductId] = React.useState('');
+  const [editQuantidade, setEditQuantidade] = React.useState('');
+  const [editMotivo, setEditMotivo] = React.useState<MotivoSaidaEstoque>('CONSUMO_INTERNO');
+  const [editObservacao, setEditObservacao] = React.useState('');
+  const [editLoteId, setEditLoteId] = React.useState('');
+  const produtoEditado = produtos.find((p) => p.id === editProductId);
+  const lotesEditados = lotes.filter((l) => l.productId === editProductId &&
+    (l.quantidadeAtual > 0 || l.id === movimentoEditando?.batchId));
+  const exigeLoteEditado = Boolean(produtoEditado &&
+    (produtoEditado.tipoVenda === 'G' || lotes.some((l) => l.productId === editProductId)));
   const tentativaRef = React.useRef<{ assinatura: string; chave: string } | null>(null);
 
   const disponiveis = produtos.filter((p) => p.ativo && p.estoqueAtual > 0);
@@ -148,6 +167,33 @@ export const TelaMovimentacoesEstoque: React.FC<TelaMovimentacoesEstoqueProps> =
       setValidadeDe('');
       setValidadeAte('');
     }
+  }
+
+  function iniciarEdicao(m: HistoricoMovimentoEstoque) {
+    const partes = (m.motivo ?? '').split(':');
+    const codigo = partes[0] as MotivoSaidaEstoque;
+    setMovimentoEditando(m);
+    setEditProductId(m.productId);
+    setEditQuantidade(String(Math.abs(m.quantidade)));
+    setEditMotivo(MOTIVOS.some((item) => item.value === codigo) ? codigo : 'OUTROS');
+    setEditObservacao(m.observacao ?? partes.slice(1).join(':').trim());
+    setEditLoteId(m.batchId ?? '');
+  }
+
+  async function salvarEdicao() {
+    if (!movimentoEditando || !produtoEditado) return;
+    const qtd = Number(editQuantidade);
+    if (!Number.isSafeInteger(qtd) || qtd <= 0) return;
+    if (exigeLoteEditado && !editLoteId) return;
+    const sucesso = await aoEditar({
+      movimentoId: movimentoEditando.id,
+      productId: editProductId,
+      quantidade: qtd,
+      motivo: editMotivo,
+      loteId: exigeLoteEditado ? editLoteId : undefined,
+      observacao: editObservacao.trim() || undefined,
+    });
+    if (sucesso) setMovimentoEditando(null);
   }
 
   return (
@@ -240,9 +286,43 @@ export const TelaMovimentacoesEstoque: React.FC<TelaMovimentacoesEstoqueProps> =
           <label className="flex flex-col gap-1"><span className="font-semibold">Produto</span><select value={filtroHistorico} onChange={(e) => setFiltroHistorico(e.target.value)} className="min-h-[44px] rounded-lg border-2 border-slate-300 px-3"><option value="">Todos os produtos</option>{produtos.map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}</select></label>
           <label className="flex flex-col gap-1"><span className="font-semibold">Tipo de movimentação</span><select value={filtroTipo} onChange={(e) => setFiltroTipo(e.target.value)} className="min-h-[44px] rounded-lg border-2 border-slate-300 px-3"><option value="">Todos</option><option value="ENTRADA">Entradas</option><option value="VENDA">Vendas</option><option value="ESTORNO">Estornos</option><option value="AJUSTE">Consumo/ajustes</option><option value="PERDA">Perdas/avarias/vencimentos</option></select></label>
         </div>
-        {historicoVisivel.length === 0 ? <p className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-slate-600">Nenhuma movimentação encontrada.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[760px] border-collapse text-left">
-          <thead><tr className="border-b-2 border-slate-200 text-sm text-slate-600"><th className="p-2">Data/hora</th><th className="p-2">Produto</th><th className="p-2">Movimento</th><th className="p-2">Quantidade</th><th className="p-2">Lote</th><th className="p-2">Responsável</th></tr></thead>
-          <tbody>{historicoVisivel.map((m) => <tr key={m.id} className="border-b border-slate-100" data-testid="estoque-movimento"><td className="p-2 text-sm">{dataHora(m.criadoEm)}</td><td className="p-2 font-semibold">{m.produtoNome}</td><td className="p-2">{m.tipo} · {motivoTexto(m.motivo)}</td><td className={'p-2 font-bold tabular-nums ' + (m.quantidade < 0 ? 'text-red-700' : 'text-emerald-700')}>{quantidadeTexto(m.quantidade, m.tipoVenda)}</td><td className="p-2">{m.codigoLote ?? '—'}</td><td className="p-2">{m.ator ?? 'Histórico anterior'}</td></tr>)}</tbody>
+        {movimentoEditando && (
+          <div className="mb-4 rounded-xl border-2 border-emerald-300 bg-emerald-50 p-4" data-testid="editar-saida-form">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h3 className="text-lg font-bold text-emerald-950">Editar saída #{movimentoEditando.id}</h3>
+              <Botao disabled={ocupado} onClick={() => setMovimentoEditando(null)}>Cancelar</Botao>
+            </div>
+            <div className="grid gap-3 md:grid-cols-2">
+              <label className="flex flex-col gap-1"><span className="font-semibold">Produto</span>
+                <select value={editProductId} onChange={(e) => { setEditProductId(e.target.value); setEditLoteId(''); }} className="min-h-[44px] rounded-lg border-2 border-slate-300 bg-white px-3">
+                  {produtos.filter((p) => p.ativo).map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}
+                </select>
+              </label>
+              <label className="flex flex-col gap-1"><span className="font-semibold">Quantidade ({produtoEditado?.tipoVenda === 'G' ? 'gramas' : 'unidades'})</span>
+                <input type="number" min="1" step="1" value={editQuantidade} onChange={(e) => setEditQuantidade(e.target.value)} className="min-h-[44px] rounded-lg border-2 border-slate-300 px-3" />
+              </label>
+              <label className="flex flex-col gap-1"><span className="font-semibold">Motivo</span>
+                <select value={editMotivo} onChange={(e) => setEditMotivo(e.target.value as MotivoSaidaEstoque)} className="min-h-[44px] rounded-lg border-2 border-slate-300 bg-white px-3">
+                  {MOTIVOS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                </select>
+              </label>
+              {exigeLoteEditado && <label className="flex flex-col gap-1"><span className="font-semibold">Lote de origem</span>
+                <select value={editLoteId} onChange={(e) => setEditLoteId(e.target.value)} className="min-h-[44px] rounded-lg border-2 border-slate-300 bg-white px-3">
+                  <option value="">Selecione o lote</option>
+                  {lotesEditados.map((l) => <option key={l.id} value={l.id}>{l.codigoLote} · saldo {quantidadeTexto(l.quantidadeAtual + (l.id === movimentoEditando.batchId ? Math.abs(movimentoEditando.quantidade) : 0), l.tipoVenda)}</option>)}
+                </select>
+              </label>}
+              <label className="flex flex-col gap-1 md:col-span-2"><span className="font-semibold">Observação</span>
+                <textarea value={editObservacao} onChange={(e) => setEditObservacao(e.target.value)} maxLength={500} rows={2} className="rounded-lg border-2 border-slate-300 p-3" />
+              </label>
+            </div>
+            <p className="mt-2 text-sm text-emerald-950">A correção atualiza o saldo do produto e do lote na mesma transação, preservando o histórico de auditoria.</p>
+            <Botao variante="primario" tamanho="lg" disabled={ocupado || !produtoEditado || !Number.isSafeInteger(Number(editQuantidade)) || Number(editQuantidade) <= 0 || (exigeLoteEditado && !editLoteId) || (editMotivo === 'OUTROS' && !editObservacao.trim())} onClick={() => void salvarEdicao()} className="mt-3" data-testid="salvar-edicao-saida">Salvar correção</Botao>
+          </div>
+        )}
+        {historicoVisivel.length === 0 ? <p className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-slate-600">Nenhuma movimentação encontrada.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[900px] border-collapse text-left">
+          <thead><tr className="border-b-2 border-slate-200 text-sm text-slate-600"><th className="p-2">Data/hora</th><th className="p-2">Produto</th><th className="p-2">Movimento</th><th className="p-2">Quantidade</th><th className="p-2">Lote</th><th className="p-2">Responsável</th><th className="p-2">Ações</th></tr></thead>
+          <tbody>{historicoVisivel.map((m) => <tr key={m.id} className="border-b border-slate-100" data-testid="estoque-movimento"><td className="p-2 text-sm">{dataHora(m.criadoEm)}</td><td className="p-2 font-semibold">{m.produtoNome}</td><td className="p-2">{m.tipo} · {motivoTexto(m.motivo)}{m.observacao && <span className="block text-sm text-slate-500">Obs.: {m.observacao}</span>}</td><td className={'p-2 font-bold tabular-nums ' + (m.quantidade < 0 ? 'text-red-700' : 'text-emerald-700')}>{quantidadeTexto(m.quantidade, m.tipoVenda)}</td><td className="p-2">{m.codigoLote ?? '—'}</td><td className="p-2">{m.ator ?? 'Histórico anterior'}</td><td className="p-2">{m.quantidade < 0 && ['AJUSTE', 'PERDA'].includes(m.tipo) && m.ator ? <Botao disabled={ocupado} onClick={() => iniciarEdicao(m)} data-testid="editar-movimento">Editar saída</Botao> : <span className="text-sm text-slate-400">Protegido</span>}</td></tr>)}</tbody>
         </table></div>}
         {historicoFiltrado.length > 30 && <Botao className="mt-3" onClick={() => setHistoricoExpandido((v) => !v)}>{historicoExpandido ? 'Mostrar menos' : 'Mostrar mais'}</Botao>}
         <p className="mt-3 text-sm text-slate-500">Exibindo até 100 movimentações recentes. Os registros anteriores são preservados.</p>

@@ -127,6 +127,7 @@ describe('Regras de venda do PDV (Spec 03 §3)', () => {
       {
         nome: 'Canela',
         tipoVenda: 'G',
+        plu: '123456',
         precoVendaCentavos: 4500,
         custoCentavos: 2000,
         estoqueAtual: 0,

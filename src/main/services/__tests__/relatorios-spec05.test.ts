@@ -103,6 +103,7 @@ function criarProdutoG(nome: string, estoqueGramas: number, precoKgCentavos: num
       {
         nome,
         tipoVenda: 'G',
+        plu: '123456',
         precoVendaCentavos: precoKgCentavos,
         custoCentavos: 500,
         estoqueAtual: 0,

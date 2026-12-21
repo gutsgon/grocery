@@ -222,7 +222,7 @@ export const TelaCatalogo: React.FC<TelaCatalogoProps> = ({
                   <th scope="col" className="px-5 py-3 text-right font-semibold">Preço</th>
                   <th scope="col" className="px-5 py-3 text-right font-semibold">Estoque</th>
                   <th scope="col" className="px-5 py-3 font-semibold">Situação</th>
-                  <th scope="col" className="px-5 py-3 font-semibold">Ações</th>
+                  <th scope="col" className="sticky right-0 bg-slate-50 px-5 py-3 font-semibold shadow-[-8px_0_12px_-12px_rgba(15,23,42,0.7)]">Ações</th>
                 </tr>
               </thead>
               <tbody>
@@ -278,7 +278,7 @@ export const TelaCatalogo: React.FC<TelaCatalogoProps> = ({
                           {produto.ativo ? 'Ativo' : 'Inativo'}
                         </span>
                       </td>
-                      <td className="px-5 py-3">
+                      <td className="sticky right-0 bg-white px-5 py-3 shadow-[-8px_0_12px_-12px_rgba(15,23,42,0.7)]">
                         <div className="flex flex-wrap gap-2">
                           <button
                             type="button"
@@ -297,7 +297,7 @@ export const TelaCatalogo: React.FC<TelaCatalogoProps> = ({
                               className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border-2 border-red-300 bg-white px-3 text-[16px] font-semibold text-red-700 hover:bg-red-50 focus:outline-none focus-visible:ring-4 focus-visible:ring-red-300"
                             >
                               <Ban className="h-4 w-4" aria-hidden="true" />
-                              Desativar
+                              Excluir do catálogo
                             </button>
                           )}
                         </div>

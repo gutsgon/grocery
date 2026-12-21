@@ -355,13 +355,15 @@ export function saveProduct(input: SaveProductInput, ator: string): Result<Produ
   if (!input.nome.trim()) {
     return fail('VALIDACAO', 'Nome do produto é obrigatório');
   }
-  if (!input.codigoBarras?.trim()) {
-    return fail('VALIDACAO', 'Código de barras é obrigatório');
+  const codigoBarras = input.codigoBarras?.trim() || undefined;
+  if (input.tipoVenda === 'UN' && !codigoBarras) {
+    return fail('VALIDACAO', 'C\u00f3digo de barras\u00a0\u00e9 obrigat\u00f3rio para produto vendido por unidade');
   }
   const marcaId = input.marcaId?.trim() || undefined;
   const plu = input.plu?.trim() || undefined;
-  if (plu && input.tipoVenda !== 'G') return fail('VALIDACAO', 'PLU só pode ser informado para produto vendido por peso (G)');
-  if (plu && !/^\d{1,20}$/.test(plu)) return fail('VALIDACAO', 'PLU deve conter apenas números (até 20 dígitos)');
+  if (input.tipoVenda === 'G' && !plu) return fail('VALIDACAO', 'PLU\u00a0\u00e9 obrigat\u00f3rio para produto vendido a granel');
+  if (plu && input.tipoVenda !== 'G') return fail('VALIDACAO', 'PLU s\u00f3 pode ser informado para produto vendido por peso (G)');
+  if (plu && !/^\d{1,6}$/.test(plu)) return fail('VALIDACAO', 'PLU deve conter de 1 a 6 d\u00edgitos num\u00e9ricos');
   if (!Number.isInteger(input.precoVendaCentavos) || input.precoVendaCentavos < 0) {
     return fail('VALIDACAO', 'Preço de venda deve ser um inteiro >= 0 (centavos)');
   }
@@ -416,7 +418,7 @@ export function saveProduct(input: SaveProductInput, ator: string): Result<Produ
         ).run(
           input.nome.trim(),
           input.categoriaId ?? null,
-          input.codigoBarras ?? null,
+          codigoBarras ?? null,
           marcaId ?? null,
           plu ?? null,
           input.tipoVenda,
@@ -449,7 +451,7 @@ export function saveProduct(input: SaveProductInput, ator: string): Result<Produ
         id,
         input.nome.trim(),
         input.categoriaId ?? null,
-        input.codigoBarras ?? null,
+        codigoBarras ?? null,
         marcaId ?? null,
         plu ?? null,
         input.tipoVenda,
@@ -935,9 +937,9 @@ export function saidaEstoque(input: SaidaEstoqueInput, ator: string): Result<Sai
             .run(alocacao.quantidade, alocacao.lote.id, alocacao.quantidade);
           if (alterado.changes !== 1) return fail('ESTOQUE_INSUFICIENTE', 'O saldo do lote mudou. Atualize a tela e tente novamente');
         }
-        const movimento = d.prepare('INSERT INTO stock_movements (product_id, batch_id, tipo, quantidade, motivo, criado_em) VALUES (?, ?, ?, ?, ?, ?)')
+        const movimento = d.prepare('INSERT INTO stock_movements (product_id, batch_id, tipo, quantidade, motivo, observacao, criado_em) VALUES (?, ?, ?, ?, ?, ?, ?)')
           .run(productId, alocacao.lote?.id ?? null, tipoMovimento, -alocacao.quantidade,
-            input.motivo + (observacao ? ': ' + observacao : ''), ts);
+            input.motivo, observacao ?? null, ts);
         detalhes.push({ movimentoId: Number(movimento.lastInsertRowid), loteId: alocacao.lote?.id,
           codigoLote: alocacao.lote?.codigo_lote, quantidade: alocacao.quantidade });
       }
@@ -962,20 +964,117 @@ export function saidaEstoque(input: SaidaEstoqueInput, ator: string): Result<Sai
   }
 }
 
+export interface EditarSaidaEstoqueInput {
+  movimentoId: number;
+  productId: string;
+  quantidade: number;
+  motivo: MotivoSaidaEstoque;
+  loteId?: string;
+  observacao?: string;
+}
+
+/** Corrige uma baixa manual elegível sem apagar a trilha histórica. */
+export function editarSaidaEstoque(input: EditarSaidaEstoqueInput, ator: string): Result<void> {
+  const observacao = input.observacao?.trim() || undefined;
+  if (!Number.isSafeInteger(input.movimentoId) || input.movimentoId <= 0) return fail('VALIDACAO', 'Movimentação inválida');
+  if (!input.productId?.trim()) return fail('VALIDACAO', 'Produto é obrigatório');
+  if (!Number.isSafeInteger(input.quantidade) || input.quantidade <= 0) return fail('VALIDACAO', 'Quantidade deve ser um inteiro maior que zero');
+  if (!MOTIVOS_SAIDA_VALIDOS.includes(input.motivo)) return fail('VALIDACAO', 'Motivo da saída inválido');
+  if (input.motivo === 'OUTROS' && !observacao) return fail('VALIDACAO', 'Descreva o motivo da saída');
+  if (!ator?.trim()) return fail('VALIDACAO', 'Responsável pela alteração é obrigatório');
+
+  try {
+    return withTransaction(getDb(), (d) => {
+      const atual = d.prepare(`SELECT sm.id, sm.product_id, sm.batch_id, sm.tipo, sm.quantidade,
+        sm.motivo, sm.observacao, p.tipo_venda
+        FROM stock_movements sm JOIN products p ON p.id = sm.product_id
+        WHERE sm.id = ?`).get(input.movimentoId) as {
+          id: number; product_id: string; batch_id: string | null; tipo: string;
+          quantidade: number; motivo: string | null; observacao: string | null; tipo_venda: string;
+        } | undefined;
+      if (!atual || !['AJUSTE', 'PERDA'].includes(atual.tipo) || Number(atual.quantidade) >= 0 ||
+          !d.prepare("SELECT 1 FROM audit_log WHERE entidade = 'StockMovement' AND entidade_id = ? AND acao = 'Stock Outflow' LIMIT 1")
+            .get(String(input.movimentoId))) {
+        return fail('VALIDACAO', 'Somente saídas manuais podem ser editadas. Entradas, vendas e estornos são protegidos.');
+      }
+
+      const produtoNovo = d.prepare('SELECT id, nome, tipo_venda, estoque_atual, ativo FROM products WHERE id = ?')
+        .get(input.productId) as { id: string; nome: string; tipo_venda: string; estoque_atual: number; ativo: number } | undefined;
+      if (!produtoNovo || Number(produtoNovo.ativo) !== 1) return fail('NAO_ENCONTRADO', 'Produto novo não encontrado ou inativo');
+
+      const qtdAntiga = Math.abs(Number(atual.quantidade));
+      const produtoAntigo = String(atual.product_id);
+      const loteAntigo = atual.batch_id;
+      const mesmaOrigem = produtoAntigo === input.productId;
+      const saldoNovo = Number(produtoNovo.estoque_atual) + (mesmaOrigem ? qtdAntiga : 0);
+      if (input.quantidade > saldoNovo) return fail('ESTOQUE_INSUFICIENTE', 'A quantidade editada supera o saldo disponível após restaurar a baixa original.');
+
+      const resumo = d.prepare('SELECT COUNT(*) AS total, COALESCE(SUM(quantidade_atual), 0) AS saldo FROM product_batches WHERE product_id = ?')
+        .get(input.productId) as { total: number; saldo: number };
+      const controlaLote = Number(resumo.total) > 0 || produtoNovo.tipo_venda === 'G';
+      let loteNovo: { id: string; quantidade_atual: number; validade: string | null } | undefined;
+      if (controlaLote) {
+        if (!input.loteId) return fail('VALIDACAO', 'Selecione o lote de origem para este produto.');
+        loteNovo = d.prepare('SELECT id, quantidade_atual, validade FROM product_batches WHERE id = ? AND product_id = ?')
+          .get(input.loteId, input.productId) as typeof loteNovo;
+        if (!loteNovo) return fail('VALIDACAO', 'O lote selecionado não pertence ao produto escolhido.');
+        const saldoLoteNovo = Number(loteNovo.quantidade_atual) +
+          (loteAntigo === loteNovo.id ? qtdAntiga : 0);
+        if (input.quantidade > saldoLoteNovo) return fail('ESTOQUE_INSUFICIENTE', 'A quantidade supera o saldo do lote selecionado.');
+        const vencido = Boolean(loteNovo.validade && loteNovo.validade < hojeLocalISO());
+        if (input.motivo === 'VENCIMENTO' && !vencido) return fail('VALIDACAO', 'O lote selecionado não está vencido.');
+        if (input.motivo !== 'VENCIMENTO' && vencido) return fail('VALIDACAO', 'O lote está vencido. Use o motivo Vencimento.');
+      } else if (input.loteId) {
+        return fail('VALIDACAO', 'O produto selecionado não utiliza lotes.');
+      }
+
+      // Restaura a baixa anterior e aplica a nova dentro da mesma transação.
+      d.prepare('UPDATE products SET estoque_atual = estoque_atual + ?, atualizado_em = ? WHERE id = ?')
+        .run(qtdAntiga, now(), produtoAntigo);
+      if (loteAntigo) {
+        const restore = d.prepare('UPDATE product_batches SET quantidade_atual = quantidade_atual + ? WHERE id = ? AND product_id = ?')
+          .run(qtdAntiga, loteAntigo, produtoAntigo);
+        if (restore.changes !== 1) return fail('LOTE_INCONSISTENTE', 'Não foi possível restaurar o saldo do lote original.');
+      }
+      const debitar = d.prepare('UPDATE products SET estoque_atual = estoque_atual - ?, atualizado_em = ? WHERE id = ? AND estoque_atual >= ?')
+        .run(input.quantidade, now(), input.productId, input.quantidade);
+      if (debitar.changes !== 1) return fail('ESTOQUE_INSUFICIENTE', 'O saldo do produto mudou. Atualize e tente novamente.');
+      if (loteNovo) {
+        const debitarLote = d.prepare('UPDATE product_batches SET quantidade_atual = quantidade_atual - ? WHERE id = ? AND product_id = ? AND quantidade_atual >= ?')
+          .run(input.quantidade, loteNovo.id, input.productId, input.quantidade);
+        if (debitarLote.changes !== 1) return fail('ESTOQUE_INSUFICIENTE', 'O saldo do lote mudou. Atualize e tente novamente.');
+      }
+
+      const tipoNovo = ['PERDA', 'AVARIA', 'VENCIMENTO'].includes(input.motivo) ? 'PERDA' : 'AJUSTE';
+      d.prepare('UPDATE stock_movements SET product_id = ?, batch_id = ?, tipo = ?, quantidade = ?, motivo = ?, observacao = ? WHERE id = ?')
+        .run(input.productId, loteNovo?.id ?? null, tipoNovo, -input.quantidade, input.motivo, observacao ?? null, input.movimentoId);
+      const ts = now();
+      d.prepare('INSERT INTO audit_log (ator, acao, entidade, entidade_id, detalhe_json, criado_em) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(ator.trim(), 'Edit Stock Outflow', 'StockMovement', String(input.movimentoId), JSON.stringify({
+          anterior: { productId: produtoAntigo, quantidade: qtdAntiga, motivo: atual.motivo, observacao: atual.observacao, batchId: loteAntigo },
+          novo: { productId: input.productId, produto: produtoNovo.nome, quantidade: input.quantidade, motivo: input.motivo, observacao, batchId: loteNovo?.id ?? null },
+        }), ts);
+      return ok(undefined);
+    });
+  } catch (error: unknown) {
+    return fail('DB', error instanceof Error ? error.message : 'Erro ao editar saída de estoque');
+  }
+}
+
 export interface HistoricoMovimentoEstoque {
   id: number; productId: string; produtoNome: string; tipoVenda: 'UN' | 'G';
   tipo: string; quantidade: number; criadoEm: string; motivo?: string;
-  batchId?: string; codigoLote?: string; ator?: string;
+  observacao?: string; batchId?: string; codigoLote?: string; ator?: string;
 }
 export function listarHistoricoEstoque(filtro: {
   productId?: string; tipo?: 'ENTRADA' | 'VENDA' | 'ESTORNO' | 'AJUSTE' | 'PERDA'; limite?: number;
 } = {}): HistoricoMovimentoEstoque[] {
   const db = getDb();
   const limite = Math.min(500, Math.max(1, Math.trunc(filtro.limite ?? 100)));
-  let sql = 'SELECT sm.id, sm.product_id, p.nome AS produto_nome, p.tipo_venda, sm.tipo, sm.quantidade, sm.criado_em, sm.motivo, sm.batch_id, b.codigo_lote, ' +
-    '(SELECT a.ator FROM audit_log a WHERE a.entidade = ? AND a.entidade_id = CAST(sm.id AS TEXT) AND a.acao = ? ORDER BY a.id DESC LIMIT 1) AS ator ' +
+  let sql = 'SELECT sm.id, sm.product_id, p.nome AS produto_nome, p.tipo_venda, sm.tipo, sm.quantidade, sm.criado_em, sm.motivo, sm.observacao, sm.batch_id, b.codigo_lote, ' +
+    '(SELECT a.ator FROM audit_log a WHERE a.entidade = ? AND a.entidade_id = CAST(sm.id AS TEXT) AND a.acao IN (?, ?) ORDER BY a.id DESC LIMIT 1) AS ator ' +
     'FROM stock_movements sm JOIN products p ON p.id = sm.product_id LEFT JOIN product_batches b ON b.id = sm.batch_id WHERE 1 = 1';
-  const params: Array<string | number> = ['StockMovement', 'Stock Outflow'];
+  const params: Array<string | number> = ['StockMovement', 'Stock Outflow', 'Edit Stock Outflow'];
   if (filtro.productId) { sql += ' AND sm.product_id = ?'; params.push(filtro.productId); }
   if (filtro.tipo) { sql += ' AND sm.tipo = ?'; params.push(filtro.tipo); }
   sql += ' ORDER BY sm.criado_em DESC, sm.id DESC LIMIT ?';
@@ -985,6 +1084,7 @@ export function listarHistoricoEstoque(filtro: {
     tipoVenda: row.tipo_venda === 'G' ? 'G' : 'UN', tipo: String(row.tipo),
     quantidade: Number(row.quantidade), criadoEm: String(row.criado_em),
     motivo: row.motivo ? String(row.motivo) : undefined,
+    observacao: row.observacao ? String(row.observacao) : undefined,
     batchId: row.batch_id ? String(row.batch_id) : undefined,
     codigoLote: row.codigo_lote ? String(row.codigo_lote) : undefined,
     ator: row.ator ? String(row.ator) : undefined,

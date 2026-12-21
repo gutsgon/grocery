@@ -8,7 +8,7 @@ Evoluir o cadastro e a identificação de produtos sem alterar o histórico de e
 - Marca é opcional nesta etapa para não bloquear o cadastro legado nem obrigar classificação ainda não disponível.
 - Um mesmo código de barras pode identificar mais de um produto somente quando todos os produtos associados tiverem a mesma marca (incluindo todos sem marca). É proibido compartilhar o mesmo código entre marcas diferentes.
 - A restrição acima é aplicada no banco de dados, além da validação amigável no serviço, para proteger contra concorrência e qualquer caminho de escrita.
-- PLU é opcional e só pode ser informado em produto vendido por peso (tipo G). Quando informado, é único no catálogo.
+- Produto UN exige código de barras e não aceita PLU. Produto G exige PLU numérico de 1 a 6 dígitos, único no catálogo; código de barras é opcional. O PLU permanece como texto para preservar zeros à esquerda.
 - Unidade-base permanece UN ou G; para G, estoque e quantidade continuam em gramas inteiras e preço continua por quilograma.
 - O cadastro/edição deve permitir selecionar uma marca existente e criar marca simples sem sair do formulário.
 - Produtos antigos recebem marca_id = NULL e plu = NULL, sem alteração de barcode, preço, saldo, lotes, movimentos ou vendas.
@@ -37,7 +37,7 @@ Evoluir o cadastro e a identificação de produtos sem alterar o histórico de e
 1. Migration v4 aplicada em banco novo e banco legado v3 sem perda de dados.
 2. Criar dois produtos com mesmo barcode e mesma marca é permitido.
 3. Criar/editar produto com barcode já usado por outra marca é recusado com conflito claro.
-4. Criar/editar produto com PLU duplicado é recusado; PLU em produto UN é recusado.
+4. Produto UN exige código de barras e não aceita PLU; produto G pode ser cadastrado sem código de barras, mas exige PLU numérico de 1 a 6 dígitos; PLU duplicado é recusado.
 5. Produto G pode ter PLU e segue calculando preço por kg e estoque em gramas.
 6. Marca pode ser criada e selecionada no cadastro/edição.
 7. Leitura de barcode com um resultado adiciona esse produto.
