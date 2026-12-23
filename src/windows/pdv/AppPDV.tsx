@@ -865,7 +865,7 @@ export const AppPDV: React.FC = () => {
               {mobileBridge?.running ? (
                 <>
                   {!mobileBridge.paired && !mobileBridge.pairingCode && (
-                    <button type="button" disabled={processandoMobile} onClick={() => void renovarPareamentoMobile()} className="min-h-[40px] rounded-lg bg-sky-700 px-3 text-sm font-semibold text-white disabled:opacity-50">Gerar novo código</button>
+                    <button type="button" disabled={processandoMobile} onClick={() => void renovarPareamentoMobile()} className="min-h-[40px] rounded-lg bg-sky-700 px-3 text-sm font-semibold text-white disabled:opacity-50">Gerar novo QR Code</button>
                   )}
                   <button type="button" disabled={processandoMobile} onClick={() => void pararLeitorMobile()} className="min-h-[40px] rounded-lg border border-rose-300 bg-white px-3 text-sm font-semibold text-rose-700 disabled:opacity-50">Desconectar</button>
                 </>
@@ -879,7 +879,7 @@ export const AppPDV: React.FC = () => {
             <div className="mt-3 grid gap-3 text-sm text-slate-800 md:grid-cols-2">
               <div className="rounded-lg bg-white p-3">
                 <p className="font-semibold">Escaneie para conectar</p>
-                <p className="mb-2 text-xs text-slate-600">No Android, toque em “Escanear QR de conexão” e aponte a câmera para um dos códigos abaixo.</p>
+                <p className="mb-2 text-xs text-slate-600">No Android, toque em “Escanear QR Code para conectar” e aponte a câmera para um dos códigos abaixo.</p>
                 {mobileQrImages.length > 0 ? (
                   <div className="flex flex-wrap gap-4">
                     {mobileQrImages.map(({ address, dataUrl }) => (
@@ -892,18 +892,12 @@ export const AppPDV: React.FC = () => {
                 ) : <p className="text-amber-800">Nenhum endereço IPv4 privado disponível para gerar o QR Code.</p>}
               </div>
               <div className="rounded-lg bg-white p-3">
-                {mobileBridge.pairingCode ? (
-                  <>
-                    <p className="font-semibold">Código temporário de pareamento (alternativa manual)</p>
-                    <p className="font-mono text-2xl font-bold tracking-[0.25em]">{mobileBridge.pairingCode}</p>
-                    <p className="text-xs text-slate-600">Expira em 5 minutos. Use o QR Code ou informe o endereço e código manualmente.</p>
-                  </>
-                ) : mobileBridge.connected ? (
+                {mobileBridge.connected ? (
                   <p className="font-semibold text-emerald-800">Celular conectado e respondendo ao ping/pong. Aguardando leitura de etiqueta.</p>
                 ) : mobileBridge.paired ? (
                   <p className="font-semibold text-amber-800">Celular pareado, mas sem heartbeat recente. Verifique o Wi-Fi ou abra o aplicativo no celular.</p>
                 ) : (
-                  <p className="text-amber-800">Código expirado ou sessão encerrada. Gere um novo código para conectar o celular.</p>
+                  <p className="text-amber-800">QR Code expirado ou sessão encerrada. Gere um novo QR Code para conectar o celular.</p>
                 )}
               </div>
             </div>

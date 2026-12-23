@@ -21,7 +21,8 @@ function validarEan13(codigo: string): boolean {
 /**
  * Layouts observados nas etiquetas:
  * - UPC-A/12 dígitos: PLU nos 6 primeiros; payload monetário nos 6 últimos.
- * - EAN-13/13 dígitos legado: prefixo "2" seguido de PLU com 6 dígitos.
+ * - EAN-13/13 dígitos: PLU nos seis primeiros dígitos (inclui etiquetas
+ *   de fornecedor cujo prefixo não é "2", desde que o dígito verificador seja válido).
  * O payload monetário é preservado apenas como parte do código bruto e nunca
  * participa do cálculo de peso ou do preço de venda.
  */
@@ -30,8 +31,8 @@ export function parsePluFromScaleBarcode(rawValue: string): string {
   if (/^\d{12}$/.test(codigo)) {
     return codigo.slice(0, 6);
   }
-  if (validarEan13(codigo) && codigo[0] === '2') {
-    return codigo.slice(1, 7);
+  if (validarEan13(codigo)) {
+    return codigo[0] === '2' ? codigo.slice(1, 7) : codigo.slice(0, 6);
   }
   throw new LabelReadError('Código de barras fora dos formatos de etiqueta reconhecidos.');
 }

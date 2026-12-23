@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.media.MediaPlayer
 import android.os.Bundle
 import android.text.InputType
 import android.widget.Button
@@ -54,6 +55,19 @@ class MainActivity : ComponentActivity() {
     private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val heartbeatExecutor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
     private val frameInFlight = AtomicBoolean(false)
+    private var scanPlayer: MediaPlayer? = null
+
+    private fun playScanBeep() {
+        scanPlayer?.release()
+        scanPlayer = MediaPlayer.create(this, R.raw.scanner_beep)?.apply {
+            setVolume(1f, 1f)
+            setOnCompletionListener { player ->
+                player.release()
+                if (scanPlayer === player) scanPlayer = null
+            }
+            start()
+        }
+    }
 
     private val barcodeScanner: BarcodeScanner by lazy {
         val options = BarcodeScannerOptions.Builder()
@@ -171,77 +185,6 @@ class MainActivity : ComponentActivity() {
         content.addView(scanQr, LinearLayout.LayoutParams(-1, dp(56)).apply { bottomMargin = dp(18) })
         scanQr.setOnClickListener { buildQrScanScreen() }
 
-        val manualCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(16), dp(16), dp(16))
-            background = rounded(Color.WHITE, Color.rgb(226, 231, 218))
-        }
-        manualCard.addView(text("Conexão manual", 18f, true).apply { setPadding(0, 0, 0, dp(4)) })
-        manualCard.addView(text("Se preferir, informe os dados exibidos no computador.", 13f).apply {
-            setTextColor(muted)
-            setPadding(0, 0, 0, dp(14))
-        })
-        val hostInput = field("Ex.: 192.168.0.10:45678", InputType.TYPE_CLASS_TEXT)
-        val pinInput = field("Código temporário de 6 dígitos", InputType.TYPE_CLASS_NUMBER)
-        manualCard.addView(text("Endereço do PDV", 14f, true))
-        manualCard.addView(hostInput, LinearLayout.LayoutParams(-1, dp(56)).apply { topMargin = dp(5); bottomMargin = dp(12) })
-        manualCard.addView(text("Código de pareamento", 14f, true))
-        manualCard.addView(pinInput, LinearLayout.LayoutParams(-1, dp(56)).apply { topMargin = dp(5); bottomMargin = dp(14) })
-        val connect = actionButton("Conectar ao PDV")
-        manualCard.addView(connect, LinearLayout.LayoutParams(-1, dp(52)))
-        val status = text("O código temporário expira em 5 minutos.", 13f).apply {
-            setTextColor(muted)
-            setPadding(0, dp(12), 0, 0)
-        }
-        manualCard.addView(status)
-        content.addView(manualCard)
-
-        connect.setOnClickListener {
-            val host = hostInput.text.toString().trim()
-            val pin = pinInput.text.toString().trim()
-            if (!validHost(host)) {
-                status.text = "Informe o IPv4 e a porta exibidos no PDV."
-                return@setOnClickListener
-            }
-            if (!pin.matches(Regex("\\d{6}"))) {
-                status.text = "O código deve conter exatamente 6 dígitos."
-                return@setOnClickListener
-            }
-            connect.isEnabled = false
-            status.text = "Conectando..."
-            val target = "http://$host"
-            networkExecutor.execute {
-                try {
-                    val (code, body) = request(
-                        "$target/pair",
-                        "POST",
-                        JSONObject().put("code", pin).put("deviceName", android.os.Build.MODEL),
-                        null
-                    )
-                    runOnUiThread {
-                        connect.isEnabled = true
-                        if (code == 200 && body.optString("token").isNotBlank()) {
-                            baseUrl = target
-                            bearerToken = body.getString("token")
-                            startHeartbeat(target, bearerToken!!)
-                            showCameraScreen()
-                        } else {
-                            status.text = when (body.optString("error")) {
-                                "INVALID_PAIRING_CODE" -> "Código incorreto. Confira o código exibido no PDV."
-                                "PAIRING_UNAVAILABLE" -> "Código expirado ou pareamento já utilizado. Gere outro no PDV."
-                                "RATE_LIMITED" -> "Muitas tentativas. Aguarde um minuto."
-                                else -> "Não foi possível parear (HTTP $code)."
-                            }
-                        }
-                    }
-                } catch (error: Exception) {
-                    runOnUiThread {
-                        connect.isEnabled = true
-                        status.text = "Falha de conexão: ${error.message ?: "verifique o Wi-Fi e o endereço"}"
-                    }
-                }
-            }
-        }
 
         val scroll = ScrollView(this).apply {
             isFillViewport = true
@@ -267,9 +210,9 @@ class MainActivity : ComponentActivity() {
             scaleType = PreviewView.ScaleType.FILL_CENTER
         }
         root.addView(previewView, LinearLayout.LayoutParams(-1, 0, 1f))
-        val manual = actionButton("Voltar para conexão manual")
-        root.addView(manual, LinearLayout.LayoutParams(-1, dp(54)).apply { topMargin = dp(12) })
-        manual.setOnClickListener {
+        val backButton = actionButton("Voltar")
+        root.addView(backButton, LinearLayout.LayoutParams(-1, dp(54)).apply { topMargin = dp(12) })
+        backButton.setOnClickListener {
             pairingQrMode = false
             cameraProvider?.unbindAll()
             buildPairingScreen()
@@ -527,7 +470,7 @@ class MainActivity : ComponentActivity() {
 
     @androidx.annotation.OptIn(markerClass = [ExperimentalGetImage::class])
     private fun analyzeFrame(proxy: ImageProxy) {
-        if (captureReady || !frameInFlight.compareAndSet(false, true)) {
+        if (sending || !frameInFlight.compareAndSet(false, true)) {
             proxy.close()
             return
         }
@@ -564,18 +507,20 @@ class MainActivity : ComponentActivity() {
                 val textResult = if (textTask.isSuccessful && barcodeCandidate != null) {
                     textForBarcode(textTask.result, barcodeCandidate)
                 } else ""
-                if (barcodeValue == null && barcode != null) barcodeValue = barcode
+                val newlyDetected = barcodeValue == null && !barcode.isNullOrBlank()
+                if (newlyDetected) barcodeValue = barcode
                 if (textResult.isNotBlank() && (recognizedText.isNullOrBlank() ||
                     (extractWeightGrams(recognizedText.orEmpty()) == null && extractWeightGrams(textResult) != null))) {
                     recognizedText = textResult
                 }
 
                 if (!barcodeValue.isNullOrBlank()) {
+                    captureReady = true
                     val detectedGrams = if (scanMode == "WEIGHT") extractWeightGrams(recognizedText.orEmpty()) else null
                     if (scanMode == "UNIT" || detectedGrams != null) {
                         captureReady = true
                         runOnUiThread {
-                            stopCamera()
+                            if (newlyDetected) playScanBeep()
                             resultView?.text = "C?digo: " + barcodeValue + "\\n\\nTexto reconhecido:\\n" + (recognizedText ?: "N?o identificado")
                             cancelButton?.isEnabled = true
                             if (scanMode == "UNIT") {
@@ -589,8 +534,9 @@ class MainActivity : ComponentActivity() {
                         }
                     } else {
                         runOnUiThread {
+                            if (newlyDetected) playScanBeep()
                             cancelButton?.isEnabled = true
-                            statusView?.text = "C?digo reconhecido. Procurando o campo PESO; se n?o for identificado, pare o scanner para informar as gramas."
+                            statusView?.text = "C?digo reconhecido. Informe as gramas manualmente ou aguarde o reconhecimento automatico do peso. O scanner pode continuar ativo."
                             resultView?.text = "C?digo: " + barcodeValue + "\\n\\nAguardando reconhecimento do peso..."
                         }
                     }
@@ -699,18 +645,29 @@ class MainActivity : ComponentActivity() {
                     }
                 } else {
                     runOnUiThread {
-                        statusView?.text = when (body.optString("error")) {
+                        val rejectionMessage = when (body.optString("error")) {
                             "LABEL_NOT_RECOGNIZED" -> body.optString("message", "Etiqueta não reconhecida.")
-                            "PLU_NOT_FOUND" -> "PLU não encontrado no cadastro do PDV."
+                            "PLU_NOT_FOUND" -> "PLU não encontrado ou produto não cadastrado como vendido a granel."
+                            "PRODUCT_NOT_FOUND" -> "Código de barras não encontrado no cadastro do PDV."
+                            "BARCODE_AMBIGUOUS" -> "Código de barras associado a mais de um produto. Revise o cadastro."
                             "SCAN_AWAITING_CONFIRMATION" -> "Finalize a leitura anterior no PDV antes de enviar outra."
                             "DUPLICATE_SCAN" -> "Esta leitura já foi enviada."
                             else -> "O PDV recusou a leitura (HTTP $code)."
                         }
                         sending = false
                         lastScanId = null
-                        clearCapture()
-                        scannerButton?.text = "Iniciar scanner"
-                        statusView?.text = "Leitura recusada. Corrija ou tente novamente."
+                        scannerButton?.text = "Parar scanner"
+                        scannerButton?.setOnClickListener {
+                            stopCamera()
+                            scannerButton?.text = "Iniciar scanner"
+                            scannerButton?.setOnClickListener { requestScannerStart() }
+                            statusView?.text = "Scanner pausado."
+                        }
+                        cancelButton?.isEnabled = !barcodeValue.isNullOrBlank()
+                        val grams = weightInput?.text?.toString()?.trim()?.toIntOrNull()
+                        sendButton?.isEnabled = scanMode == "WEIGHT" && captureReady &&
+                            grams != null && grams in 1..1_000_000
+                        statusView?.text = "$rejectionMessage Código e gramatura foram preservados; corrija ou cancele a leitura."
                     }
                 }
             } catch (error: Exception) {
@@ -765,7 +722,7 @@ class MainActivity : ComponentActivity() {
                             } else {
                                 "Leitura finalizada no PDV. Você já pode capturar outra etiqueta."
                             }
-                            scannerButton?.text = "Iniciar scanner"
+                            scannerButton?.text = "Parar scanner"
                         }
                         return@execute
                     }
@@ -830,6 +787,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        scanPlayer?.release()
+        scanPlayer = null
         destroyed = true
         cameraProvider?.unbindAll()
         barcodeScanner.close()

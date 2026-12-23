@@ -10,12 +10,20 @@ describe('parser de código de barras da balança', () => {
     expect(parsePluFromScaleBarcode('2066200005601')).toBe('066200');
   });
 
+  it('aceita EAN-13 válido com PLU nos seis primeiros dígitos, mesmo sem prefixo 2', () => {
+    expect(parsePluFromScaleBarcode('7898543407508')).toBe('789854');
+  });
+
   it('aceita espaços externos sem alterar o identificador', () => {
     expect(parsePluFromScaleBarcode(' 2066200005601 ')).toBe('066200');
   });
 
   it('extrai PLU dos seis primeiros dígitos no layout de 12 dígitos', () => {
     expect(parsePluFromScaleBarcode('061900004688')).toBe('061900');
+  });
+
+  it('aceita EAN-13 válido sem prefixo 2 preservando zeros à esquerda do PLU', () => {
+    expect(parsePluFromScaleBarcode('0619000046880')).toBe('061900');
   });
 
   it('preserva zeros à esquerda no PLU do layout de 12 dígitos', () => {
@@ -28,7 +36,6 @@ describe('parser de código de barras da balança', () => {
     '20662000056011',
     'ABC6200005601',
     '06190000468',
-    '0619000046880',
   ])('recusa código fora do formato reconhecido: %s', (codigo) => {
     expect(() => parsePluFromScaleBarcode(codigo)).toThrow(LabelReadError);
   });

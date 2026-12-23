@@ -272,3 +272,9 @@ Esta imagem amplia a diversidade visual, mas representa somente cinco etiquetas 
 - Regress?o identificada: o filtro anterior exigia gramatura num?rica para todo evento, descartando leituras UNIT antes do processamento do carrinho.
 - Crit?rio de aceite: leituras UNIT sem weightGrams e leituras WEIGHT com gramatura inteira positiva passam pelo filtro; payload incompat?vel ? recusado.
 - O teste automatizado do bridge cobre a recep??o de leituras; o teste de ponta a ponta em Wi-Fi real continua necess?rio para comprovar a entrega entre dispositivos.
+
+## Decisão posterior — pareamento exclusivamente por QR Code (2026-12-23)
+
+A interface de operação foi simplificada para oferecer somente pareamento por QR Code. Não deve existir fluxo alternativo de digitação manual de endereço IP, porta ou PIN no Android, nem instrução para esse procedimento na interface do PDV. O payload continua contendo os dados temporários necessários para o pareamento, mas o operador apenas aponta a câmera do Android para o QR Code gerado pelo PDV. Se o QR expirar ou falhar, o operador gera um novo QR Code.
+
+Esta decisão substitui os requisitos anteriores desta especificação que mantinham campos manuais como contingência. O transporte continua restrito à rede local e permanece HTTP sem TLS.
