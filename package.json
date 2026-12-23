@@ -57,7 +57,24 @@
       "createStartMenuShortcut": true,
       "shortcutName": "Emporio",
       "uninstallDisplayName": "Emporio"
-    }
+    },
+    "linux": {
+      "category": "Utility",
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "artifactName": "${productName}-${version}-linux-${arch}.${ext}",
+      "maintainer": "Emporio Dev <mei.gustavo.contato@gmail.com>"
+    },
+    "mac": {
+      "category": "public.app-category.business",
+      "target": [
+        "dmg"
+      ],
+      "artifactName": "${productName}-${version}-mac-${arch}.${ext}"
+    },
+    "npmRebuild": true
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.1.14",

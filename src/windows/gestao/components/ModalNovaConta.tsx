@@ -54,6 +54,7 @@ export const ModalNovaConta: React.FC<ModalNovaContaProps> = ({
   const refDescricao = React.useRef<HTMLInputElement | null>(null);
   const refValor = React.useRef<HTMLInputElement | null>(null);
   const refVencimento = React.useRef<HTMLInputElement | null>(null);
+  const envioEmAndamento = React.useRef(false);
 
   // Reabre sempre com o formulário limpo.
   React.useEffect(() => {
@@ -80,7 +81,12 @@ export const ModalNovaConta: React.FC<ModalNovaContaProps> = ({
     return novos;
   }
 
+  React.useEffect(() => {
+    if (!aberto || !ocupado) envioEmAndamento.current = false;
+  }, [aberto, ocupado]);
+
   function salvar() {
+    if (envioEmAndamento.current || ocupado) return;
     const novos = validar();
     setErros(novos);
 
@@ -98,6 +104,7 @@ export const ModalNovaConta: React.FC<ModalNovaContaProps> = ({
 
     const centavos = parseBRL(valor);
     if (centavos === null) return;
+    envioEmAndamento.current = true;
     aoSalvar({
       tipo,
       descricao: descricao.trim(),
@@ -124,7 +131,6 @@ export const ModalNovaConta: React.FC<ModalNovaContaProps> = ({
             variante="primario"
             type="submit"
             form="form-conta"
-            onClick={salvar}
             disabled={ocupado}
             data-testid="salvar-conta"
           >
@@ -137,6 +143,12 @@ export const ModalNovaConta: React.FC<ModalNovaContaProps> = ({
       <form
         id="form-conta"
         className="flex flex-col gap-4"
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && e.target instanceof HTMLInputElement) {
+            e.preventDefault();
+            salvar();
+          }
+        }}
         onSubmit={(e) => {
           e.preventDefault();
           salvar();
