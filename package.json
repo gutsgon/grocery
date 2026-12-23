@@ -64,7 +64,8 @@
         "AppImage",
         "deb"
       ],
-      "artifactName": "${productName}-${version}-linux-${arch}.${ext}"
+      "artifactName": "${productName}-${version}-linux-${arch}.${ext}",
+      "maintainer": "Emporio Dev <mei.gustavo.contato@gmail.com>"
     },
     "mac": {
       "category": "public.app-category.business",

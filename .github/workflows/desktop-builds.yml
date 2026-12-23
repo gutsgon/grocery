@@ -100,7 +100,7 @@ jobs:
       - name: Build Electron main process
         run: npm run electron:build-main
       - name: Package application
-        run: npx electron-builder ${{ matrix.args }}
+        run: npx electron-builder --publish never ${{ matrix.args }}
       - name: Upload packages
         uses: actions/upload-artifact@v4
         with:
