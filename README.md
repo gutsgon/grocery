@@ -1,86 +1,87 @@
-# Empório — PDV e Gestão Local-First
+# Empório PDV
 
-Sistema desktop para empório de produtos naturais, chás, temperos e itens unitários, em **PT-BR** e **BRL (R$)**.
+Aplicativo desktop para operação de um empório de produtos naturais, com frente de caixa (PDV), gestão de catálogo e estoque, lotes e validade, relatórios e integração opcional com um leitor Android. Interface em português brasileiro e valores em reais.
 
-## Arquitetura
+## Visão geral
 
-- **Electron + React + TypeScript + Vite + Tailwind CSS**
-- **Duas janelas a partir do mesmo `.exe`:**
-  - **PDV (`?window=pdv`)** — abre direto na venda rápida, fonte grande, poucos cliques.
-  - **Gestão (`?window=gestao`)** — catálogo, lotes/validade, entrada de estoque, alertas, financeiro, configurações.
-- **Banco:** SQLite real em arquivo local (implementado na Spec 02), acessado exclusivamente pelo Main Process via IPC tipado.
-- **Segurança:** `contextIsolation`, `nodeIntegration: false`, `sandbox`, `webSecurity: true`, CSP.
+- **PDV:** venda de produtos por unidade ou por peso, leitura de código de barras e integração com o leitor móvel.
+- **Gestão:** cadastro de produtos e marcas, entradas e saídas de estoque, lotes, validade, alertas, histórico e módulos administrativos.
+- **Dados locais:** banco SQLite em arquivo no perfil de dados do aplicativo; o celular não acessa o banco.
+- **Desktop:** Electron, React, TypeScript e Vite.
+- **Android:** aplicativo nativo Kotlin, CameraX e ML Kit para código de barras e OCR.
 
-## Instalação e dados
+## Telas
 
-- O instalador NSIS usa o mesmo `appId` nas versões e permite atualizar a instalação anterior. O banco SQLite fica em `app.getPath('userData')`, fora da pasta do executável; atualizar a versão instalada substitui os arquivos do aplicativo sem apagar o banco e os dados do usuário.
-- Instalação inicial de produção cria as tabelas, configurações e categorias, mas não inclui produtos fictícios. O catálogo começa vazio para cadastro real. Dados de demonstração ficam restritos ao desenvolvimento/testes; `EMPORIO_SEED_DEMO=true` habilita explicitamente o seed em um build empacotado.
+| PDV | Gestão | Produtos |
+|---|---|---|
+| ![Frente de caixa](docs/assets/01-pdv.png) | ![Painel de gestão](docs/assets/02-gestao-dashboard.png) | ![Produtos](docs/assets/03-gestao-produtos.png) |
 
-## Configuração por ambiente
+| Lotes | Estoque | Alertas |
+|---|---|---|
+| ![Lotes e validade](docs/assets/04-gestao-lotes.png) | ![Estoque](docs/assets/05-gestao-estoque.png) | ![Alertas](docs/assets/06-gestao-alertas.png) |
 
-- `SHOP_NAME`: nome inicial do estabelecimento exibido no PDV e nos comprovantes. Se não estiver definido ou estiver vazio, o padrão é **Empório Nature**. A variável é lida pelo processo principal do Electron no início do aplicativo; em instalações existentes, o nome padrão legado `Empório Natural` é atualizado, mas nomes personalizados são preservados.
+| Fila | Financeiro | Configurações |
+|---|---|---|
+| ![Fila](docs/assets/07-gestao-fila.png) | ![Financeiro](docs/assets/08-gestao-financeiro.png) | ![Configurações](docs/assets/09-gestao-config.png) |
 
-## Scripts
+## Começar
 
-| Script | Descrição |
-|---|---|
-| `npm run dev` | Vite dev server (porta 3000) |
-| `npm run build` | Build de produção (Vite) |
-| `npm run electron:dev` | Electron em modo desenvolvimento |
-| `npm run electron:build` | Build Vite + empacotamento NSIS (electron-builder) |
-| `npm run lint` | `tsc --noEmit` com `strict: true` |
+Consulte [Tutorial de desenvolvimento local](docs/tutorials/desenvolvimento-local.md) para preparar o ambiente, instalar dependências e executar o sistema.
 
-## Estrutura
+Para gerar os instaladores, consulte [Builds para Windows e Android](docs/how-to/gerar-builds.md). Para conectar o leitor móvel, siga [Parear o Android por QR Code](docs/how-to/parear-leitor-qr.md).
 
-```
-src/
-  lib/           format.ts (BRL), result.ts, units.ts (UN/G)
-  ipc-contract.ts| Contrato tipado de IPC (main <-> renderer)
-  main.tsx       Entry point: detecta ?window=pdv|gestao
-  types.ts       Tipos de domínio (centavos, gramas, PT-BR)
-  windows/
-    pdv/AppPDV.tsx       Janela Caixa (shell)
-    gestao/AppGestao.tsx Janela Gestão (shell)
-electron/
-  main.js        Duas janelas, segurança, IPC
-  preload.js     ContextBridge (canais mínimos)
-```
+## Documentação
 
-## Roadmap (specs)
+A documentação está organizada segundo o framework Diátaxis:
 
-- `specs/01-poda-ptbr-e-duas-janelas.md` — ✅ concluída (esta entrega)
-- `specs/02-sqlite-transacoes-e-idempotencia.md` — SQLite real, transações, idempotência
-- `specs/03-pdv-granel-alterar-cancelar-e-lotes.md` — PDV, gramas/UN, alterar/estornar
-- `specs/04-alertas-7dias-whatsapp-outbox.md` — Validade D-7 + override, fila WhatsApp
-- `specs/05-financeiro-simples-e-ux-acessivel.md` — 4 cards, contas a pagar/receber, UX
+- **Tutoriais:** [Desenvolvimento local](docs/tutorials/desenvolvimento-local.md).
+- **Guias práticos:** [Gerar builds](docs/how-to/gerar-builds.md), [parear o leitor por QR Code](docs/how-to/parear-leitor-qr.md), [diagnosticar problemas](docs/how-to/diagnosticar-problemas.md).
+- **Referência:** [Arquitetura](docs/reference/arquitetura.md), [configuração e comandos](docs/reference/configuracao.md), [leitor móvel e protocolo](docs/reference/leitor-movel.md).
+- **Explicações:** [Arquitetura local-first e dados](docs/explanation/arquitetura-local-first.md), [estoque e lotes](docs/explanation/estoque-e-lotes.md).
+- [Aplicativo Android](android-mobile/README.md).
+- [Histórico de alterações](CHANGELOG.md).
 
-## Requisitos para compilar no Windows
+## Requisitos principais
 
-Para gerar o instalador Electron no Windows, instale:
+- Windows 10/11 para gerar o instalador desktop e executar o aplicativo desktop.
+- Node.js LTS e npm.
+- Visual Studio 2022 Build Tools com workload **Desenvolvimento para desktop com C++** e Windows SDK para compilar módulos nativos do Electron, incluindo `better-sqlite3`.
+- JDK compatível com o Gradle do projeto e Android SDK para compilar o aplicativo Android.
 
-- Node.js LTS (inclui npm).
-- Visual Studio 2022 ou Visual Studio 2022 Build Tools com o workload **Desenvolvimento para desktop com C++** (Microsoft.VisualStudio.Workload.VCTools). Mantenha selecionado o Windows 10/11 SDK recomendado.
-- Dependências do projeto: execute `npm ci`.
-
-O toolchain C++ e o Windows SDK são necessários porque o Electron precisa recompilar módulos nativos para sua versão/arquitetura; neste projeto, isso inclui `better-sqlite3`. Não é um driver de dispositivo nem uma dependência necessária para o usuário final que apenas instala o Emporio.
-
-### Instalar o toolchain C++
-
-Se o Visual Studio 2022 já estiver instalado, abra o PowerShell **como Administrador** na raiz do repositório e execute:
-
-```powershell
-.\scripts\setup-windows-build-tools.ps1
-```
-
-O script adiciona o workload C++ e os componentes recomendados à instalação existente. Alternativamente, use o instalador oficial: https://visualstudio.microsoft.com/visual-cpp-build-tools/.
-
-Depois, em um terminal novo:
+## Comandos rápidos
 
 ```powershell
 npm ci
+npm run dev
+```
+
+Verificações e build:
+
+```powershell
 npm run check
 npm run test:e2e
 npm run electron:build
 ```
 
-O instalador do Visual Studio é distribuído pela Microsoft e não é versionado neste repositório. O script acima é o procedimento reproduzível para configurar a máquina de desenvolvimento; ele não instala componentes no computador do cliente.
+Build Android (PowerShell):
+
+```powershell
+cd android-mobile
+.\gradlew.bat assembleDebug
+```
+
+## Dados e instalação
+
+O banco SQLite é mantido no diretório de dados do usuário do Electron, separado dos arquivos instalados do aplicativo. Uma atualização normal do instalador substitui os arquivos da aplicação, sem ter como destino a pasta de dados. Ainda assim, mantenha backups regulares antes de atualizar versões em uso.
+
+Instalações novas não devem receber produtos fictícios. Dados de demonstração são destinados exclusivamente a desenvolvimento/testes e dependem de configuração explícita.
+
+O nome inicial do estabelecimento pode ser definido por `SHOP_NAME`; sem valor, o padrão é `Empório Nature`.
+
+## Segurança e limites
+
+A integração móvel opera na rede local e usa pareamento temporário por QR Code, token de sessão e heartbeat. O transporte HTTP local não fornece criptografia TLS; utilize apenas uma rede privada confiável. O Android não acessa diretamente o SQLite nem altera o cadastro ou o estoque sem passar pela validação do PDV.
+
+## Contribuição
+
+Antes de alterar regras de negócio, consulte as especificações em `specs/` e os testes próximos ao código. Execute `npm run check` e, quando a mudança afetar fluxos desktop, `npm run test:e2e`. Não inclua `.env`, dados reais de clientes, capturas temporárias, builds ou pacotes de teste no código-fonte.

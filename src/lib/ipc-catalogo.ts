@@ -12,6 +12,7 @@ import {
   type GestaoEntradaEstoqueReq,
   type GestaoEntradaEstoqueMultiplaReq,
   type GestaoSaidaEstoqueReq,
+  type GestaoEditarSaidaEstoqueReq,
   type GestaoLoteListado,
   type GestaoLoteReq,
   type GestaoProdutosFiltro,
@@ -42,6 +43,7 @@ export const ipcCatalogo = {
   entradaEstoque: (req: GestaoEntradaEstoqueReq) => call(IPC_GESTAO.estoqueEntrada, req),
   entradaEstoqueMultipla: (req: GestaoEntradaEstoqueMultiplaReq) => call(IPC_GESTAO.estoqueEntradaMultipla, req),
   saidaEstoque: (req: GestaoSaidaEstoqueReq) => call(IPC_GESTAO.estoqueSaida, req),
+  editarSaidaEstoque: (req: GestaoEditarSaidaEstoqueReq) => call(IPC_GESTAO.estoqueEditarSaida, req),
   historicoEstoque: (req?: { productId?: string; tipo?: 'ENTRADA' | 'VENDA' | 'ESTORNO' | 'AJUSTE' | 'PERDA'; limite?: number }) => call(IPC_GESTAO.estoqueHistorico, req),
   /** Cria um lote novo (com entrada de estoque). */
   criarLote: (req: GestaoLoteReq) => call(IPC_GESTAO.lotesCriar, req),

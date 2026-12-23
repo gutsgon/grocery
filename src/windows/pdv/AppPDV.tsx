@@ -8,6 +8,8 @@
 
 import React from 'react';
 import { AlertTriangle } from 'lucide-react';
+import QRCode from 'qrcode';
+import type { PDVMobileBridgeStatus, PDVMobileScanPreview } from '../../ipc-contract';
 import type {
   AlertaResumo,
   CashSession,
@@ -16,8 +18,9 @@ import type {
   SaleItem,
   ShopSettings,
 } from '../../types';
-import { ipcPdv, ipcGestao, abrirJanelaGestao, imprimirCupom, ouvirDataChanged } from '../../lib/ipc-client';
+import { ipcPdv, ipcGestao, abrirJanelaGestao, imprimirCupom, ouvirDataChanged, ouvirLeituraMobile } from '../../lib/ipc-client';
 import { mensagemErro, tituloErro, textoAvisoAlertas } from '../../lib/erros';
+import { precoGramasParaCentavos } from '../../lib/units';
 import { criarHandlerAtalhos } from '../../lib/atalhos';
 import { Banner } from '../../components/ui/Banner';
 import { ToastArea, type ToastItem } from '../../components/ui/Toast';
@@ -96,6 +99,11 @@ export const AppPDV: React.FC = () => {
   const [vendaEstorno, setVendaEstorno] = React.useState<Sale | null>(null);
   const [itensEstorno, setItensEstorno] = React.useState<SaleItem[]>([]);
   const [carregando, setCarregando] = React.useState(false);
+  const [mobilePainelAberto, setMobilePainelAberto] = React.useState(false);
+  const [mobileBridge, setMobileBridge] = React.useState<PDVMobileBridgeStatus | null>(null);
+  const [mobileQrImages, setMobileQrImages] = React.useState<Array<{ address: string; dataUrl: string }>>([]);
+  const [leituraMobile, setLeituraMobile] = React.useState<PDVMobileScanPreview | null>(null);
+  const [processandoMobile, setProcessandoMobile] = React.useState(false);
 
   // ── Mensagens ──
   const [banner, setBanner] = React.useState<BannerErro | null>(null);
@@ -196,11 +204,83 @@ export const AppPDV: React.FC = () => {
   }, [carregarProdutos, carregarCabecalho]);
 
   React.useEffect(() => {
+    void ipcPdv.mobileBridgeStatus().then((resultado) => {
+      if (resultado.ok) setMobileBridge(resultado.data);
+    });
+    return ouvirLeituraMobile((leitura) => {
+      void (async () => {
+        const confirmacao = await ipcPdv.mobileScanRecebida({ scanId: leitura.scanId });
+        if (!confirmacao.ok) {
+          mostrarErro(confirmacao.error);
+          return;
+        }
+        const detalhe = await ipcGestao.produtosDetalhe({ id: leitura.product.id });
+        if (!detalhe.ok) {
+          mostrarErro(detalhe.error);
+          await ipcPdv.mobileScanResolver({ scanId: leitura.scanId });
+          return;
+        }
+        const produto = detalhe.data;
+        const quantidade = leitura.mode === 'UNIT' ? 1 : leitura.weightGrams;
+        const unidadeCorreta = leitura.mode === 'UNIT'
+          ? produto.tipoVenda === 'UN'
+          : produto.tipoVenda === 'G' && Boolean(produto.plu) && produto.plu === leitura.plu;
+        if (!produto.ativo || !unidadeCorreta || !Number.isSafeInteger(quantidade) || !quantidade || quantidade <= 0) {
+          mostrarErro({ code: 'VALIDACAO', message: 'O produto ou a unidade n?o corresponde ao modo de leitura. Confira o cadastro e tente novamente.' });
+          await ipcPdv.mobileScanResolver({ scanId: leitura.scanId });
+          return;
+        }
+        const quantidadeNoCarrinho = carrinho
+          .filter((item) => item.productId === produto.id)
+          .reduce((total, item) => total + item.quantidade, 0);
+        if (produto.estoqueAtual - quantidadeNoCarrinho < quantidade) {
+          mostrarErro({ code: 'ESTOQUE_INSUFICIENTE', message: 'Estoque insuficiente para ' + produto.nome + '. Dispon?vel: ' + Math.max(0, produto.estoqueAtual - quantidadeNoCarrinho) + (produto.tipoVenda === 'G' ? ' g.' : ' un.') });
+          await ipcPdv.mobileScanResolver({ scanId: leitura.scanId });
+          return;
+        }
+        const liberado = await ipcPdv.mobileScanResolver({ scanId: leitura.scanId });
+        if (!liberado.ok) {
+          mostrarErro(liberado.error);
+          return;
+        }
+        setCarrinho((atual) => adicionarItem(atual, produto, quantidade));
+        setLeituraMobile(null);
+        setMobilePainelAberto(false);
+        mostrarToast(produto.tipoVenda === 'G'
+          ? produto.nome + ': ' + quantidade + ' g adicionados ao carrinho.'
+          : produto.nome + ': 1 unidade adicionada ao carrinho.');
+        focarBusca();
+      })();
+    });
+  }, [carrinho]);
+
+  React.useEffect(() => {
+    const payloads = mobileBridge?.pairingQrPayloads ?? [];
+    let ativo = true;
+    void Promise.all(payloads.map(async ({ address, payload }) => ({
+      address,
+      dataUrl: await QRCode.toDataURL(payload, { width: 220, margin: 2, errorCorrectionLevel: 'M' }),
+    }))).then((images) => { if (ativo) setMobileQrImages(images); })
+      .catch(() => { if (ativo) setMobileQrImages([]); });
+    return () => { ativo = false; };
+  }, [mobileBridge?.pairingQrPayloads]);
+
+  React.useEffect(() => {
     const intervalo = window.setInterval(() => {
       setRelogio(new Date().toLocaleTimeString('pt-BR'));
     }, 1000);
     return () => window.clearInterval(intervalo);
   }, []);
+
+  React.useEffect(() => {
+    if (!mobileBridge?.running) return;
+    const intervalo = window.setInterval(() => {
+      void ipcPdv.mobileBridgeStatus().then((resultado) => {
+        if (resultado.ok) setMobileBridge(resultado.data);
+      });
+    }, 2500);
+    return () => window.clearInterval(intervalo);
+  }, [mobileBridge?.running]);
 
   React.useEffect(() => {
     return ouvirDataChanged((entities) => {
@@ -287,6 +367,122 @@ export const AppPDV: React.FC = () => {
     });
     setEstadoGramas(null);
     setModal('nenhum');
+    focarBusca();
+  }
+
+  async function iniciarLeitorMobile() {
+    setProcessandoMobile(true);
+    const resultado = await ipcPdv.mobileBridgeIniciar();
+    if (resultado.ok) {
+      setMobileBridge(resultado.data);
+      setMobilePainelAberto(true);
+    } else {
+      mostrarErro(resultado.error);
+    }
+    setProcessandoMobile(false);
+  }
+
+  async function pararLeitorMobile() {
+    setProcessandoMobile(true);
+    const resultado = await ipcPdv.mobileBridgeParar();
+    if (resultado.ok) {
+      setMobileBridge(resultado.data);
+      setLeituraMobile(null);
+      mostrarToast('Leitor móvel desconectado.');
+    } else {
+      mostrarErro(resultado.error);
+    }
+    setProcessandoMobile(false);
+  }
+
+  async function renovarPareamentoMobile() {
+    setProcessandoMobile(true);
+    const encerrado = await ipcPdv.mobileBridgeParar();
+    if (!encerrado.ok) {
+      mostrarErro(encerrado.error);
+      setProcessandoMobile(false);
+      return;
+    }
+    const iniciado = await ipcPdv.mobileBridgeIniciar();
+    if (iniciado.ok) setMobileBridge(iniciado.data);
+    else mostrarErro(iniciado.error);
+    setProcessandoMobile(false);
+  }
+
+  async function cancelarLeituraMobile() {
+    if (leituraMobile) {
+      const resultado = await ipcPdv.mobileScanResolver({ scanId: leituraMobile.scanId });
+      if (!resultado.ok) mostrarErro(resultado.error);
+    }
+    setLeituraMobile(null);
+  }
+
+  async function confirmarLeituraMobile() {
+    if (!leituraMobile || processandoMobile) return;
+    setProcessandoMobile(true);
+    const leitura = leituraMobile;
+    const detalhe = await ipcGestao.produtosDetalhe({ id: leitura.product.id });
+    if (!detalhe.ok) {
+      mostrarErro(detalhe.error);
+      setProcessandoMobile(false);
+      return;
+    }
+
+    const produto = detalhe.data;
+    if (
+      produto.nome !== leitura.product.nome ||
+      produto.precoVendaCentavos !== leitura.product.precoVendaCentavos ||
+      produto.estoqueAtual !== leitura.product.estoqueAtual
+    ) {
+      setLeituraMobile({
+        ...leitura,
+        product: {
+          ...leitura.product,
+          nome: produto.nome,
+          precoVendaCentavos: produto.precoVendaCentavos,
+          estoqueAtual: produto.estoqueAtual,
+        },
+      });
+      setBanner({
+        titulo: 'Dados do produto atualizados',
+        mensagem: 'O nome, preço ou estoque mudou desde a leitura. Confira os dados atualizados antes de confirmar.',
+      });
+      setProcessandoMobile(false);
+      return;
+    }
+    if (!produto.ativo || produto.tipoVenda !== 'G' || produto.plu !== leitura.plu) {
+      setBanner({
+        titulo: 'Produto não corresponde ao PLU',
+        mensagem: 'O cadastro mudou desde a leitura. Faça uma nova captura da etiqueta.',
+      });
+      setProcessandoMobile(false);
+      return;
+    }
+
+    const quantidadeNoCarrinho = carrinho
+      .filter((item) => item.productId === produto.id)
+      .reduce((total, item) => total + item.quantidade, 0);
+    const pesoGramas = leitura.weightGrams ?? 0;
+    if (produto.estoqueAtual - quantidadeNoCarrinho < pesoGramas) {
+      setBanner({
+        titulo: 'Estoque insuficiente',
+        mensagem: `Estoque disponível: ${Math.max(0, produto.estoqueAtual - quantidadeNoCarrinho)} g. Etiqueta: ${pesoGramas} g.`,
+      });
+      setProcessandoMobile(false);
+      return;
+    }
+
+    const liberado = await ipcPdv.mobileScanResolver({ scanId: leitura.scanId });
+    if (!liberado.ok) {
+      mostrarErro(liberado.error);
+      setProcessandoMobile(false);
+      return;
+    }
+
+    setCarrinho((atual) => adicionarItem(atual, produto, pesoGramas));
+    setLeituraMobile(null);
+    mostrarToast(`${produto.nome}: ${pesoGramas} g adicionados ao carrinho.`);
+    setProcessandoMobile(false);
     focarBusca();
   }
 
@@ -647,6 +843,89 @@ export const AppPDV: React.FC = () => {
         aoVerHistorico={() => void abrirModalAlterar()}
         aoCancelarVenda={() => void abrirModalEstorno()}
       />
+
+      <div className="flex items-center justify-end px-6 pt-3">
+        <button
+          type="button"
+          onClick={() => setMobilePainelAberto((aberto) => !aberto)}
+          className="min-h-[42px] rounded-lg border-2 border-sky-700 bg-white px-4 text-sm font-bold text-sky-800 hover:bg-sky-50"
+        >
+          {mobileBridge?.running ? 'Leitor móvel conectado' : 'Conectar leitor móvel'}
+        </button>
+      </div>
+
+      {mobilePainelAberto && (
+        <section className="mx-6 mt-2 rounded-xl border-2 border-sky-200 bg-sky-50 p-4" aria-label="Conexão do leitor móvel">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-bold text-slate-900">Leitor de etiquetas pelo celular</h2>
+              <p className="text-sm text-slate-700">O celular e o PDV precisam estar na mesma rede Wi-Fi.</p>
+            </div>
+            <div className="flex gap-2">
+              {mobileBridge?.running ? (
+                <>
+                  {!mobileBridge.paired && !mobileBridge.pairingCode && (
+                    <button type="button" disabled={processandoMobile} onClick={() => void renovarPareamentoMobile()} className="min-h-[40px] rounded-lg bg-sky-700 px-3 text-sm font-semibold text-white disabled:opacity-50">Gerar novo QR Code</button>
+                  )}
+                  <button type="button" disabled={processandoMobile} onClick={() => void pararLeitorMobile()} className="min-h-[40px] rounded-lg border border-rose-300 bg-white px-3 text-sm font-semibold text-rose-700 disabled:opacity-50">Desconectar</button>
+                </>
+              ) : (
+                <button type="button" disabled={processandoMobile} onClick={() => void iniciarLeitorMobile()} className="min-h-[40px] rounded-lg bg-sky-700 px-4 text-sm font-semibold text-white disabled:opacity-50">Iniciar pareamento</button>
+              )}
+              <button type="button" onClick={() => setMobilePainelAberto(false)} className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700">Fechar</button>
+            </div>
+          </div>
+          {mobileBridge?.running && (
+            <div className="mt-3 grid gap-3 text-sm text-slate-800 md:grid-cols-2">
+              <div className="rounded-lg bg-white p-3">
+                <p className="font-semibold">Escaneie para conectar</p>
+                <p className="mb-2 text-xs text-slate-600">No Android, toque em “Escanear QR Code para conectar” e aponte a câmera para um dos códigos abaixo.</p>
+                {mobileQrImages.length > 0 ? (
+                  <div className="flex flex-wrap gap-4">
+                    {mobileQrImages.map(({ address, dataUrl }) => (
+                      <div key={address} className="flex flex-col items-center rounded-lg border border-slate-200 p-2">
+                        <img src={dataUrl} alt={`QR Code de conexão para ${address}`} width={180} height={180} />
+                        <span className="font-mono text-xs">{address}:{mobileBridge.port}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : <p className="text-amber-800">Nenhum endereço IPv4 privado disponível para gerar o QR Code.</p>}
+              </div>
+              <div className="rounded-lg bg-white p-3">
+                {mobileBridge.connected ? (
+                  <p className="font-semibold text-emerald-800">Celular conectado e respondendo ao ping/pong. Aguardando leitura de etiqueta.</p>
+                ) : mobileBridge.paired ? (
+                  <p className="font-semibold text-amber-800">Celular pareado, mas sem heartbeat recente. Verifique o Wi-Fi ou abra o aplicativo no celular.</p>
+                ) : (
+                  <p className="text-amber-800">QR Code expirado ou sessão encerrada. Gere um novo QR Code para conectar o celular.</p>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {leituraMobile && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/60 p-4" role="presentation">
+          <section role="dialog" aria-modal="true" aria-labelledby="mobile-scan-title" className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
+            <h2 id="mobile-scan-title" className="text-xl font-bold text-slate-900">Conferir etiqueta lida</h2>
+            <p className="mt-1 text-sm text-slate-600">Confira o produto e a gramatura antes de adicionar ao carrinho.</p>
+            <div className="mt-4 space-y-3 rounded-xl bg-slate-50 p-4">
+              <div><p className="text-xs uppercase text-slate-500">Produto</p><p className="text-lg font-bold">{leituraMobile.product.nome}</p></div>
+              <div className="grid grid-cols-2 gap-3">
+                <div><p className="text-xs uppercase text-slate-500">PLU</p><p className="font-mono text-lg font-semibold">{leituraMobile.plu}</p></div>
+                <div><p className="text-xs uppercase text-slate-500">Peso da etiqueta</p><p className="text-lg font-bold">{(leituraMobile.weightGrams ?? 0).toLocaleString('pt-BR')} g</p></div>
+                <div><p className="text-xs uppercase text-slate-500">Preço cadastrado</p><p className="font-semibold">{(leituraMobile.product.precoVendaCentavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}/kg</p></div>
+                <div><p className="text-xs uppercase text-slate-500">Total calculado no PDV</p><p className="text-lg font-bold text-emerald-800">{(precoGramasParaCentavos(leituraMobile.weightGrams ?? 0, leituraMobile.product.precoVendaCentavos) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</p></div>
+              </div>
+            </div>
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button type="button" disabled={processandoMobile} onClick={() => void cancelarLeituraMobile()} className="min-h-[46px] rounded-lg border-2 border-slate-300 px-5 font-semibold text-slate-700 disabled:opacity-50">Cancelar leitura</button>
+              <button type="button" disabled={processandoMobile} onClick={() => void confirmarLeituraMobile()} className="min-h-[46px] rounded-lg bg-emerald-700 px-5 font-bold text-white disabled:opacity-50">{processandoMobile ? 'Aguarde...' : 'Confirmar e adicionar'}</button>
+            </div>
+          </section>
+        </div>
+      )}
 
       {banner && (
         <div className="px-6 pt-4">

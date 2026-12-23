@@ -324,6 +324,14 @@ BEGIN SELECT RAISE(ABORT, 'PLU_REQUIRES_BULK'); END;
 PRAGMA user_version = 4;
     `,
   },
+  {
+    // v5 — observação separada nas saídas para edição estruturada do histórico.
+    version: 5,
+    sql: `
+ALTER TABLE stock_movements ADD COLUMN observacao TEXT;
+PRAGMA user_version = 5;
+    `,
+  },
 ];
 
 export const CURRENT_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

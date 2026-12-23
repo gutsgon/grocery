@@ -51,6 +51,7 @@ export interface ModalProdutoProps {
 interface Erros {
   nome?: string;
   codigoBarras?: string;
+  plu?: string;
   preco?: string;
   estoqueMinimo?: string;
   alertaValidadeDias?: string;
@@ -97,6 +98,7 @@ export const ModalProduto: React.FC<ModalProdutoProps> = ({
 
   const refNome = React.useRef<HTMLInputElement | null>(null);
   const refCodigoBarras = React.useRef<HTMLInputElement | null>(null);
+  const refPlu = React.useRef<HTMLInputElement | null>(null);
   const refPreco = React.useRef<HTMLInputElement | null>(null);
   const refEstoqueMinimo = React.useRef<HTMLInputElement | null>(null);
   const refAlerta = React.useRef<HTMLInputElement | null>(null);
@@ -155,7 +157,8 @@ export const ModalProduto: React.FC<ModalProdutoProps> = ({
   function validar(): Erros {
     const novos: Erros = {};
     if (!nome.trim()) novos.nome = 'Informe o nome do produto.';
-    if (!codigoBarras.trim()) novos.codigoBarras = 'Informe o c\u00f3digo de barras.';
+    if (tipoVenda === 'UN' && !codigoBarras.trim()) novos.codigoBarras = 'Informe o c?digo de barras.';
+    if (tipoVenda === 'G' && !/^\d{1,6}$/.test(plu.trim())) novos.plu = 'Informe um PLU num?rico de 1 a 6 dígitos.';
 
     const centavos = parseBRL(preco);
     if (centavos === null || centavos < 0) {
@@ -194,7 +197,9 @@ export const ModalProduto: React.FC<ModalProdutoProps> = ({
       ? refNome.current
       : novos.codigoBarras
         ? refCodigoBarras.current
-        : novos.preco
+        : novos.plu
+          ? refPlu.current
+          : novos.preco
           ? refPreco.current
           : novos.estoqueMinimo
             ? refEstoqueMinimo.current
@@ -301,11 +306,12 @@ export const ModalProduto: React.FC<ModalProdutoProps> = ({
 
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="flex flex-col gap-1">
-            <span className="text-[17px] font-semibold text-slate-800">Código de barras <span className="text-red-700" aria-hidden="true">*</span><span className="sr-only"> obrigatório</span></span>
+            <span className="text-[17px] font-semibold text-slate-800">Código de barras {tipoVenda === 'UN' && <><span className="text-red-700" aria-hidden="true">*</span><span className="sr-only"> obrigatório</span></>}</span>
             <input
               ref={refCodigoBarras}
               type="text"
-              aria-required="true"
+              aria-required={tipoVenda === 'UN'}
+              required={tipoVenda === 'UN'}
               inputMode="numeric"
               value={codigoBarras}
               onChange={(e) => setCodigoBarras(e.target.value)}
@@ -321,7 +327,7 @@ export const ModalProduto: React.FC<ModalProdutoProps> = ({
               </span>
             )}
             <span className="text-[15px] text-slate-500">
-              Deixe em branco se o produto não tiver código.
+              {tipoVenda === 'G' ? 'Opcional para produtos a granel; a identificação será feita pelo PLU.' : 'Obrigatório para produtos vendidos por unidade.'}
             </span>
           </label>
 
@@ -379,9 +385,10 @@ export const ModalProduto: React.FC<ModalProdutoProps> = ({
             {erroMarca && <span role="alert" className="text-[15px] font-semibold text-red-700">{erroMarca}</span>}
           </label>
           <label className="flex flex-col gap-1">
-            <span className="text-[17px] font-semibold text-slate-800">PLU (produto a granel)</span>
-            <input type="text" inputMode="numeric" maxLength={20} value={plu} onChange={(e) => setPlu(e.target.value.replace(/\D/g, ''))} disabled={tipoVenda !== 'G'} placeholder="Código PLU da balança" data-testid="produto-plu" className="min-h-[48px] rounded-xl border-2 border-slate-300 px-4 text-[18px] disabled:bg-slate-100" />
-            <span className="text-[15px] text-slate-500">Opcional nesta etapa; disponível somente para produtos vendidos por peso.</span>
+            <span className="text-[17px] font-semibold text-slate-800">PLU (produto a granel) {tipoVenda === 'G' && <><span className="text-red-700" aria-hidden="true">*</span><span className="sr-only"> obrigatório</span></>}</span>
+            <input ref={refPlu} type="text" inputMode="numeric" maxLength={6} value={plu} onChange={(e) => setPlu(e.target.value.replace(/\D/g, '').slice(0, 6))} disabled={tipoVenda !== 'G'} required={tipoVenda === 'G'} aria-required={tipoVenda === 'G'} aria-invalid={Boolean(erros.plu)} aria-describedby={erros.plu ? 'erro-produto-plu' : undefined} placeholder="Ex.: 066200" data-testid="produto-plu" className="min-h-[48px] rounded-xl border-2 border-slate-300 px-4 text-[18px] disabled:bg-slate-100" />
+            {erros.plu && <span id="erro-produto-plu" className="text-[16px] font-semibold text-red-700">{erros.plu}</span>}
+            <span className="text-[15px] text-slate-500">{tipoVenda === 'G' ? 'Obrigatório: informe de 1 a 6 dígitos, preservando zeros à esquerda.' : 'Disponível somente para produtos vendidos por peso.'}</span>
           </label>
         </div>
 

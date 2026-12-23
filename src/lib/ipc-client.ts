@@ -17,6 +17,8 @@ import {
   type PDVEstornarItensReq,
   type PDVAbrirCaixaReq,
   type PDVFecharCaixaReq,
+  type PDVMobileBridgeStatus,
+  type PDVMobileScanPreview,
   type GestaoResolverAlertaReq,
   type GestaoAbrirWhatsappReq,
   type GestaoWhatsappSalvarReq,
@@ -104,6 +106,11 @@ export const ipcPdv = {
   sessoesCaixa: () => call(IPC_PDV.sessoesCaixa),
   /** Lotes do produto (PDV não escolhe lote, mas mostra validade próxima). */
   lotesProduto: (req: { productId: string }) => call(IPC_PDV.lotesProduto, req),
+  mobileBridgeIniciar: () => call(IPC_PDV.mobileBridgeIniciar),
+  mobileBridgeParar: () => call(IPC_PDV.mobileBridgeParar),
+  mobileBridgeStatus: () => call(IPC_PDV.mobileBridgeStatus),
+  mobileScanResolver: (req: { scanId: string }) => call(IPC_PDV.mobileScanResolver, req),
+  mobileScanRecebida: (req: { scanId: string }) => call(IPC_PDV.mobileScanRecebida, req),
 };
 
 /* ── Gestão (usados pelo PDV quando necessário) ───────────────── */
@@ -193,5 +200,29 @@ export function ouvirNavegar(aoNavegar: (rota: string) => void): () => void {
         ? (payload as { rota?: unknown }).rota
         : undefined;
     if (typeof rota === 'string' && rota.length > 0) aoNavegar(rota);
+  });
+}
+
+/** Recebe uma leitura validada pelo processo principal do Electron. */
+export function ouvirLeituraMobile(aoReceber: (leitura: PDVMobileScanPreview) => void): () => void {
+  const api = typeof window !== 'undefined' ? window.electronAPI : undefined;
+  if (!api) return () => undefined;
+  return api.on('event:mobile-scan', (_event, payload) => {
+    if (!payload || typeof payload !== 'object') return;
+    const value = payload as Partial<PDVMobileScanPreview>;
+    if (
+      typeof value.scanId === 'string' &&
+      (value.mode === 'UNIT' || value.mode === 'WEIGHT') &&
+      typeof value.plu === 'string' &&
+      (value.mode === 'UNIT'
+        ? value.weightGrams === undefined
+        : Number.isSafeInteger(value.weightGrams) && Number(value.weightGrams) > 0) &&
+      value.product &&
+      typeof value.product.id === 'string' &&
+      typeof value.product.nome === 'string' &&
+      (value.mode === 'UNIT' ? value.product.tipoVenda === 'UN' : value.product.tipoVenda === 'G')
+    ) {
+      aoReceber(value as PDVMobileScanPreview);
+    }
   });
 }

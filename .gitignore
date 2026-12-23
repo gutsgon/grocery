@@ -2,6 +2,11 @@ node_modules/
 dist/
 dist-electron/
 release/
+android-mobile/.gradle/
+android-mobile/.kotlin/
+android-mobile/local.properties
+android-mobile/**/build/
+android-mobile/.idea/
 test-results/
 playwright-report/
 *.log
@@ -9,3 +14,9 @@ playwright-report/
 .env.*
 .DS_Store
 Thumbs.db
+
+# Local test captures and release artifacts
+.capturas/
+release-*/
+*.zip
+/scripts/captura-telas.mjs

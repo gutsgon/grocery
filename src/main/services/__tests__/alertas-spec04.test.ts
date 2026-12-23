@@ -89,6 +89,7 @@ function criarProduto(
     {
       nome,
       tipoVenda: opts.tipo ?? 'UN',
+      plu: opts.tipo === 'G' ? '123456' : undefined,
       precoVendaCentavos: 1000,
       custoCentavos: 500,
       estoqueAtual: opts.tipo === 'G' ? 0 : opts.estoque ?? 10,

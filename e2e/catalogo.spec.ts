@@ -315,6 +315,7 @@ test.describe('Spec 05 — Catálogo, lotes e relatórios', () => {
     await gestao.fill('[data-testid="produto-nome"]', 'Castanha Granel E2E');
     await gestao.fill('[data-testid="produto-codigo-barras"]', '7891000000101');
     await gestao.check('[data-testid="produto-tipo-G"]');
+    await gestao.fill('[data-testid="produto-plu"]', '008501');
     await gestao.fill('[data-testid="produto-preco"]', '45,00');
     await gestao.click('[data-testid="salvar-produto"]');
     const produto = app.consultar<{ id: string; estoque_atual: number }>('SELECT id, estoque_atual FROM products WHERE nome = ?', 'Castanha Granel E2E');
