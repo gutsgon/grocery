@@ -228,9 +228,11 @@ test('4. estorno parcial de 1 de 3 UN: status, valor devolvido e erro amigável'
   );
   expect(estoque.estoque_atual).toBe(28); // 30 − 3 + 1 devolvida
 
-  // Tentar estornar 3 de novo → erro amigável (sem crash)
+  // Aguarda o fechamento real do modal antes de testar o atalho global.
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  // Tentar estornar 3 de novo: a venda já teve 1 unidade devolvida.
   await page.keyboard.press('F9');
-  await page.waitForSelector('#pdv-estorno-numero');
+  await expect(page.locator('#pdv-estorno-numero')).toBeVisible();
   await buscarVendaParaEstorno(page, venda.numero);
 
   await page.getByTestId('estorno-quantidade').fill('3');

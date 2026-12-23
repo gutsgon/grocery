@@ -43,3 +43,6 @@ O APK debug é criado em `app/build/outputs/apk/debug/app-debug.apk`. Para distr
 - Teste o APK em aparelho Android real, incluindo pareamento QR, os modos UNIT/WEIGHT e comunicação com o PDV.
 - Confirme arquitetura, versão, hash e notas da release.
 - Não inclua banco de dados real, `.env`, ZIPs de teste ou capturas internas nos assets públicos.
+## Builds multiplataforma
+
+Para gerar instaladores Windows, Linux e macOS pelo GitHub Actions, consulte [builds multiplataforma](builds-multiplataforma.md).

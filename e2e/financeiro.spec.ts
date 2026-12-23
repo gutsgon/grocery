@@ -12,12 +12,6 @@ import { iniciarApp, abrirJanelaGestao, hojeMais, type AppTeste } from './helper
 const require = createRequire(import.meta.url);
 const AXE_PATH = require.resolve('axe-core/axe.min.js');
 
-/** Converte "YYYY-MM-DD" nos dígitos "DDMMAAAA" (ordem do input date pt-BR). */
-function ddmmAAAA(iso: string): string {
-  const [ano, mes, dia] = iso.split('-');
-  return `${dia}${mes}${ano}`;
-}
-
 /** Resultado do axe-core dentro da página (injetado à mão). */
 interface ResultadoAxe {
   violations: Array<{
@@ -77,9 +71,8 @@ test.describe('Spec 05 — Financeiro e UX da Gestão', () => {
     await gestao.click('[data-testid="salvar-conta"]');
 
     // Modal fecha e o card "A Pagar" soma os R$ 150,00
-    await expect(gestao.getByTestId('conta-descricao]')).toHaveCount(0);
-    const aPagar = (await gestao.getByTestId('card-a-pagar').innerText()).replace(/\u00a0/g, ' ');
-    expect(aPagar).toContain('R$ 150,00');
+    await expect(gestao.getByTestId('conta-descricao')).toHaveCount(0);
+    await expect(gestao.getByTestId('card-a-pagar')).toContainText('R$ 150,00');
 
     // O dashboard mant?m os indicadores; a gest?o detalhada fica em Financeiro.
     await expect(gestao.getByTestId('bloco-contas')).toHaveCount(0);
@@ -107,7 +100,7 @@ test.describe('Spec 05 — Financeiro e UX da Gestão', () => {
     expect(contas[0].valor_centavos).toBe(15000);
   });
 
-  test('3. fluxo só de teclado: lançar conta com Enter', async () => {
+  test('3. fluxo de teclado: Enter salva a conta com foco no vencimento', async () => {
     const gestao = await abrirJanelaGestao(app.app, app.page, 'financeiro');
 
     await gestao.click('[data-testid="financeiro-nova-conta"]');
@@ -123,11 +116,13 @@ test.describe('Spec 05 — Financeiro e UX da Gestão', () => {
     await gestao.keyboard.press('Tab');
     await gestao.keyboard.type('89,90');
     await gestao.keyboard.press('Tab');
-    // `input[type=date]` em pt-BR digita os segmentos na ordem DDMMAAAA.
-    await gestao.keyboard.type(ddmmAAAA(hojeMais(3)));
-    // Enter no último campo salva (o formulário tem submit).
+    // O input date nativo varia os segmentos conforme o SO e o locale.
+    // O valor é preenchido em ISO; o comportamento testado aqui é o envio por Enter.
+    await gestao.getByTestId('conta-vencimento').fill(hojeMais(3));
+    await gestao.getByTestId('conta-vencimento').focus();
     await gestao.keyboard.press('Enter');
 
+    await expect(gestao.getByTestId('conta-descricao')).toHaveCount(0);
     await expect(gestao.getByTestId('linha-conta')).toHaveCount(1);
     await expect(gestao.getByTestId('linha-conta')).toContainText('Luz');
   });
@@ -154,6 +149,7 @@ test.describe('Spec 05 — Financeiro e UX da Gestão', () => {
     await gestao.fill('[data-testid="conta-valor"]', '20,00');
     await gestao.fill('[data-testid="conta-vencimento"]', hojeMais(2));
     await gestao.click('[data-testid="salvar-conta"]');
+    await expect(gestao.getByTestId('conta-descricao')).toHaveCount(0);
     await expect(gestao.getByTestId('linha-conta')).toHaveCount(1);
 
     await gestao.click('[data-testid="acao-cancelar"]');
